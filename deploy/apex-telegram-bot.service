@@ -1,0 +1,19 @@
+[Unit]
+Description=APEX Telegram bot (Sennar class library)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/workspace/projects/telegram-bot
+EnvironmentFile=-%h/.config/apex-telegram-bot/env
+ExecStart=%h/workspace/projects/telegram-bot/.venv/bin/python %h/workspace/projects/telegram-bot/run_service.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+KillSignal=SIGINT
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
