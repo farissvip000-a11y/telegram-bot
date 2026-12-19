@@ -30,7 +30,17 @@
                   "items": []
                 }
               },
-              "items": []
+              "items": [
+                {
+                  "id": "741c69e88f",
+                  "name": "ها",
+                  "added_by": 8426760652,
+                  "added_at": "2026-12-19T00:32:30+00:00",
+                  "downloads": 0,
+                  "type": "document",
+                  "file_id": "BQACAgQAAxkBAAIH1Gsl0J9kVgobThLC4GnIj7QK6Mi1AAKXHAACqqG5U11HlmxEMXqLPQQ"
+                }
+              ]
             },
             "علم الأنسجة": {
               "desc": "",
@@ -1935,12 +1945,32 @@
     "root_desc": "",
     "seeded_skeleton": true
   },
-  "users": {},
+  "users": {
+    "8426760652": {
+      "name": "Fariss",
+      "username": "Fariss010",
+      "last_chat_id": 8426760652,
+      "first_seen": "2026-12-19T00:31:15+00:00",
+      "last_seen": "2026-12-19T00:49:54+00:00",
+      "favorites": [],
+      "history": [],
+      "banned": false
+    }
+  },
   "admins": [
     8426760652
   ],
-  "chat_paths": {},
-  "chat_pages": {},
+  "chat_paths": {
+    "8426760652": [
+      "السنة الأولى",
+      "السمستر الأول",
+      "التشريح",
+      "المحاضرات"
+    ]
+  },
+  "chat_pages": {
+    "8426760652": 0
+  },
   "pending": {},
   "scheduled": [],
   "stats": {
