@@ -145,6 +145,11 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET") or TOKEN
 PAGE_SIZE = 12
 RATE_LIMIT_MESSAGES = int(os.getenv("RATE_LIMIT_MESSAGES") or "30")
 RATE_LIMIT_WINDOW = float(os.getenv("RATE_LIMIT_WINDOW") or "60")
+BATCH_DEBOUNCE_SECONDS = float(os.getenv("BATCH_DEBOUNCE_SECONDS") or "3")
+COMMENT_MAX_CHARS = int(os.getenv("COMMENT_MAX_CHARS") or "500")
+SEND_RATE_PER_SEC = float(os.getenv("SEND_RATE_PER_SEC") or "25")
+WRITE_DEBOUNCE_SECONDS = float(os.getenv("WRITE_DEBOUNCE_SECONDS") or "0.3")
+BOT_THREADS = int(os.getenv("BOT_THREADS") or "32")
 
 logger = logging.getLogger("apex-telegram-bot")
 
@@ -216,6 +221,256 @@ BTN_DONE = "✅ إنهاء"
 BTN_UP = "⬆️ رفع"
 BTN_DOWN = "⬇️ خفض"
 BTN_ROOT = "📁 الجذر (الرئيسية)"
+BTN_BATCH = "📥 إضافة بالتوجيه"
+BTN_COMMENT = "💬 تعليق على عنصر"
+BTN_TO_POS = "🎯 نقل إلى موضع"
+BTN_SORT_ALPHA = "🔤 ترتيب أبجدي"
+BTN_CONFIRM = "✅ تأكيد"
+BTN_SKIP = "⏭️ بدون تعليق"
+BTN_CHANNEL = "📢 قناة المحاضرات"
+# Edit mode (Fariss, 2026-12-21 «اضغط على الزر يظهر لي تغيير اسم نقل
+# نسخ حذف إضافة محتوى وأقدر أسحبه وأحرّكه للترتيب»): an admin-only
+# inline panel over the current folder — tap an entry to get its
+# rename/move/copy/delete/add-content menu, and ⬆️/⬇️/🎯 buttons move
+# it for ordering (Telegram inline buttons cannot be finger-dragged,
+# so the panel re-renders in place after every move).
+BTN_EDIT_MODE = "✏️ وضع التحرير"
+BTN_EDIT_DONE = "✅ إنهاء التحرير"
+BTN_COPY = "📄 نسخ عنصر"
+
+# Official lectures channel (Fariss sent the link 2026-12-21). New channel
+# posts are captured in order into CHANNEL_SECTION once the bot is a
+# channel admin; the button below links students to the channel itself.
+CHANNEL_USERNAME = "Med_23_24_Sennar"
+CHANNEL_URL = "https://t.me/Med_23_24_Sennar"
+CHANNEL_TITLE = "MED_Batch 27"
+CHANNEL_DESC = (
+    "بسم الله الرحمن الرحيم\n"
+    "جامعةُ سِّنار - كُلية الطِّب والجِراحة\n\n"
+    "قروب المُحاضرات الرسَّمي\n"
+    "لطلاب الدفعة 2023 والدفعة 2024\n\n"
+    "النشر في القناة مُغلق يتم فقط عن طريق المُشرِّفين ."
+)
+CHANNEL_SECTION = "📢 قناة المحاضرات الرسمية"
+
+# Button-name matching (Fariss, 2026-12-21 «اعمل تطابق لاسامي الازرار»):
+# the channel section mirrors the channel's pinned index (message 509)
+# verbatim — semester title, subject names, teacher lines, link names and
+# their display order exactly as the channel presents them. The leading
+# "_" in the pinned text is the channel's bullet marker, not part of a
+# name, so button names carry the name itself only. Items keep pinned
+# display order via "order"; "source_channel_message_id" records
+# provenance without triggering posting-order re-sorting.
+CHANNEL_INDEX_SEMESTER = "السنة الدراسية الثانية (السمستر الثالث)"
+CHANNEL_INDEX_URL = f"{CHANNEL_URL}/509"
+CHANNEL_INDEX_SUBJECTS = [
+    ("Embryology", "", []),
+    ("Anatomy", "(د. ريم الضو)", [
+        ("شيتات الدكتورة", 511, True),
+        ("الشيتات مترجمة", 520, True),
+    ]),
+    ("Physiology", "(د. عبد الله محمد)", [
+        ("شيتات الدكتور", 530, True),
+    ]),
+    ("Clinical", "", [
+        ("جزئية بوص الفاتح", 535, False),
+        ("جزئية بوص احمد عبد الواحد", 543, True),
+        ("جزئية بوص الضاوي", 545, False),
+        ("جزئية بوص احمد الشريف", 546, False),
+    ]),
+    ("Hematology", "(د. اروى حسين)", [
+        ("شيتات الكورس", 547, False),
+        ("الشيتين 18 و 19", 589, True),
+        ("باقي شيتات الكورس", 564, True),
+        ("شيتات الكورس مترجمة", 567, False),
+    ]),
+]
+
+
+# Global semester numbering (Fariss, 2026-12-21 «كل سنة سمسترين يعني
+# سنة 1 فيها سمستر 1 2، سنة 3 فيها سمستر 5 6»): semesters are numbered
+# continuously across years — Year 1 = semesters 1-2, Year 2 = 3-4,
+# Year 3 = 5-6, ... Year 6 = 11-12 — exactly as the channel's pinned
+# index names Year 2's first semester «السمستر الثالث». The old
+# per-year «السمستر الأول/الثاني» repetition was the mix-up Fariss
+# reported («اسامي المواد في البوت ملخبطة»).
+SEMESTER_ORDINALS = [
+    "الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس",
+    "السابع", "الثامن", "التاسع", "العاشر", "الحادي عشر", "الثاني عشر",
+]
+YEAR_NAMES = [
+    "السنة الأولى", "السنة الثانية", "السنة الثالثة",
+    "السنة الرابعة", "السنة الخامسة", "السنة السادسة",
+]
+
+
+def semester_name(year_index: int, half: int) -> str:
+    """Global semester label: year_index 0-5, half 0-1 -> «السمستر …»."""
+    return f"السمستر {SEMESTER_ORDINALS[year_index * 2 + half]}"
+
+
+# Year 1 / semester 2 index (Fariss, 2026-12-21, Telegram order
+# 1a0d06d39aa0): he sent the channel's semester-2 index verbatim and
+# ordered the main-menu buttons arranged in exactly that order.
+# Subject names (including the channel's own "Genral pathology"
+# spelling), teacher lines, entry names and their order are copied
+# as sent — never rewritten. The index text carries no message
+# links, so each entry becomes a named button (folder) awaiting its
+# file/link; content is filed inside it by forwarding/admin add.
+# Pathology's «المراجع» heading groups the reference entries.
+SEMESTER2_INDEX_SUBJECTS = [
+    ("Physiology", "(د.فارس)", [
+        "رسالة فيها تفاصيل المصادر البنحتاجها",
+        "مرجع core part 1&2",
+        "مراجع أخرى",
+        "محاضرات دكتور عبد الله عمر(جامعة شندي)",
+        "محاضرات دكتور احمد عدلان (كلية اقرأ)",
+        "تسجيلات محاضرات الدكتور",
+        "شيتات دكتور الصادق",
+        "اخر شيتين لدكتور الصادق",
+        "شيتات دكتور فارس",
+        "شيتات د. الصادق مترجمة",
+        "الجزئيات المقررة علينا مترجمة من المرجع",
+        "الاسئلة الوردت في امتحان دفعة 27",
+    ]),
+    ("NUTRITION", "(د. محمد علي)", [
+        "شيتات الدكتور",
+        "شيتات الدكتور مترجمة",
+        "مراجع اورابي",
+        "الجزئيات المقررة علينا مترجمة من المرجع",
+        "الاسئلة الوردت في امتحان دفعة 27",
+    ]),
+    ("Pathology", "", [
+        "امتحانات باثولوجي",
+        ("المراجع", [
+            "مرجع روبن",
+            "مرجع Danish",
+            "مرجع د. سامح غازي",
+            "مرجع باثوما",
+            "تفريغات د. سامح غازي",
+            "مرجع BRS",
+        ]),
+    ]),
+    ("Microbiology", "(د. حامد)", [
+        "شيتات الدكتور",
+        "شيتات الدكتور مترجمة",
+        "ملخص ظريف",
+    ]),
+    ("Immunology", "(د. عبد الحليم)", [
+        "شيتات الدكتور",
+        "الباقي",
+        "شيتات الدكتور مترجمة",
+        "ملخص ظريف",
+    ]),
+    ("Mycology", "(د. حامد)", [
+        "شيت المادة",
+        "شيت المادة مترجم",
+        "ملخص ظريف",
+    ]),
+    ("Genral pathology", "(د. محمد فتح الله)", [
+        "شيتات الدكتور",
+        "شيتات الدكتور مترجمة",
+        "ملخص ظريف",
+    ]),
+    ("Virology", "(د. حامد مجدداً اللهم بارك)", [
+        "شيتات الدكتور",
+        "شيتات الدكتور مترجمة",
+        "ملخص ظريف",
+    ]),
+    ("Genetic", "(د.محمد علي)", [
+        "شيتات الدكتور",
+        "شيتات الدكتور مترجمة",
+        "الجزئية المقررة من المرجع",
+        "الجزئية المقررة من المرجع مترجمة",
+        "اوراق الدكتور(غالباً نص الامتحان بجي منها)",
+        "اوراق الدكتور مترجمة",
+    ]),
+    ("Medical Statistics", "(د.الصادق)", [
+        "شيتات الكورس",
+        "الشيتات مترجمة",
+    ]),
+    ("English", "(د.حمد)", [
+        "شيت الكورس",
+    ]),
+]
+
+
+def _index_entry_node(entry: Any) -> Dict[str, Any]:
+    """One semester-2 index entry as a named button (folder).
+
+    A (name, [children]) tuple is a grouping heading («المراجع»).
+    """
+    if isinstance(entry, tuple):
+        name, children = entry
+        return {"desc": "", "items": [], "sub": {
+            str(child): _index_entry_node(child) for child in children}}
+    return {"desc": "", "sub": {}, "items": []}
+
+
+# Pathology branches (Fariss, 2026-12-21, Telegram order 435dc79fb8ca
+# «الباثولوجي اضيف فيه المايكرو والفيروسات والمناعة والفطريات»):
+# Microbiology, Virology, Immunology and Mycology live inside
+# Pathology in semester 2, in his order, keeping their index entries
+# and teacher lines. The English index name stays in the branch desc
+# so nothing from the channel index is lost.
+PATHOLOGY_BRANCHES = [
+    ("Microbiology", "المايكرو"),
+    ("Virology", "الفيروسات"),
+    ("Immunology", "المناعة"),
+    ("Mycology", "الفطريات"),
+]
+
+
+def semester2_index_node() -> Dict[str, Any]:
+    """Year-1/semester-2 node whose buttons match Fariss's index exactly."""
+    subjects: Dict[str, Any] = {}
+    for subject, desc, entries in SEMESTER2_INDEX_SUBJECTS:
+        subs: Dict[str, Any] = {}
+        for entry in entries:
+            name = entry[0] if isinstance(entry, tuple) else entry
+            subs[str(name)] = _index_entry_node(entry)
+        subjects[subject] = {"desc": desc, "sub": subs, "items": []}
+    pathology = subjects.get("Pathology")
+    if isinstance(pathology, dict):
+        for english, arabic in PATHOLOGY_BRANCHES:
+            branch = subjects.pop(english, None)
+            if not isinstance(branch, dict):
+                continue
+            teacher = branch.get("desc") or ""
+            branch["desc"] = f"{english} {teacher}".strip()
+            pathology["sub"][arabic] = branch
+    return {
+        "desc": "فهرس السنة الدراسية الاولى (السمستر الثاني) من قناة المحاضرات — الأزرار بنفس أسماء الفهرس وترتيبه.",
+        "sub": subjects,
+        "items": [],
+    }
+
+
+def channel_index_node() -> Dict[str, Any]:
+    """Semester node whose buttons match the pinned channel index exactly."""
+    subjects: Dict[str, Any] = {}
+    for subject, desc, links in CHANNEL_INDEX_SUBJECTS:
+        items = []
+        for position, (name, message_id, single) in enumerate(links):
+            url = f"{CHANNEL_URL}/{message_id}" + ("?single" if single else "")
+            items.append({
+                "name": name,
+                "type": "link",
+                "url": url,
+                "channel_url": url,
+                "source_channel_message_id": message_id,
+                "order": position,
+                "id": new_item_id(),
+                "downloads": 0,
+                "added_at": "",
+                "comment": "",
+            })
+        subjects[subject] = {"desc": desc, "sub": {}, "items": items}
+    return {
+        "desc": f"الفهرس المثبت في قناة {CHANNEL_TITLE}: {CHANNEL_INDEX_URL}",
+        "sub": subjects,
+        "items": [],
+    }
 
 RESERVED_NAMES = {
     BTN_BACK, BTN_HOME, BTN_REFRESH, BTN_HELP, BTN_SEARCH, BTN_FAVORITES,
@@ -225,7 +480,9 @@ RESERVED_NAMES = {
     BTN_REORDER, BTN_DESC, BTN_EDIT_START, BTN_PIN, BTN_USERS, BTN_BAN,
     BTN_BACKUP, BTN_RESTORE, BTN_ADMINS, BTN_ADD_ADMIN, BTN_REMOVE_ADMIN, BTN_MAP, BTN_CHECK_TREE,
     BTN_LIST_ADMINS, BTN_CANCEL, BTN_CONFIRM_DELETE, BTN_DONE, BTN_UP,
-    BTN_DOWN, BTN_ROOT,
+    BTN_DOWN, BTN_ROOT, BTN_BATCH, BTN_COMMENT, BTN_TO_POS, BTN_SORT_ALPHA,
+    BTN_CONFIRM, BTN_SKIP, BTN_CHANNEL, BTN_EDIT_MODE, BTN_EDIT_DONE,
+    BTN_COPY,
 }
 
 URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
@@ -259,9 +516,17 @@ TYPE_LABELS = {
 START_MSG_DEFAULT = (
     "👋 مرحبًا بكم في بوت مكتبة الدفعة\n"
     "🏥 جامعة سنار – كلية الطب والجراحة\n"
-    "📚 شيتات ومحاضرات المقررات الدراسية في مكان واحد 💙\n\n"
+    "📚 شيتات ومحاضرات المقررات الدراسية في مكان واحد 💙\n"
+    f"📢 قناة المحاضرات الرسمية: {CHANNEL_URL}\n\n"
     "اختر السنة الدراسية للبدء، أو استخدم 🔍 بحث للوصول السريع."
 )
+
+
+class SimpleNamespaceShim:
+    """Tiny attribute bag returned for queued (not yet sent) messages."""
+
+    def __init__(self, **kwargs: Any):
+        self.__dict__.update(kwargs)
 
 
 def now_iso() -> str:
@@ -290,43 +555,355 @@ def _subject_node() -> Dict[str, Any]:
 
 
 def sennar_skeleton() -> Dict[str, Any]:
-    """Empty Sennar medicine curriculum skeleton: year -> semester -> subject."""
-    years: Dict[str, Dict[str, List[str]]] = {
-        "السنة الأولى": {
-            "السمستر الأول": ["التشريح", "علم الأنسجة", "علم الأجنة", "الكيمياء الحيوية", "الفسيولوجي", "مهارات الاتصال"],
-            "السمستر الثاني": ["التشريح", "الفسيولوجي", "الكيمياء الحيوية", "علم الأنسجة", "الوراثة", "الإحصاء الطبي"],
-        },
-        "السنة الثانية": {
-            "السمستر الأول": ["الجهاز العضلي الهيكلي (Musculoskeletal)", "الجهاز العصبي", "الباثولوجي", "الفارماكولوجي", "المايكروبيولوجي", "الطب المجتمعي"],
-            "السمستر الثاني": ["الجهاز القلبي الوعائي", "الجهاز التنفسي", "الجهاز الهضمي", "الباثولوجي", "الفارماكولوجي", "الطفيليات"],
-        },
-        "السنة الثالثة": {
-            "السمستر الأول": ["الجهاز البولي", "الغدد الصماء", "الدم والمناعة", "الباثولوجي", "الفارماكولوجي", "المايكروبيولوجي"],
-            "السمستر الثاني": ["الباطنية", "الجراحة", "طب المجتمع", "الفارماكولوجي السريري", "الأشعة", "التخدير"],
-        },
-        "السنة الرابعة": {
-            "السمستر الأول": ["الباطنية", "الجراحة", "النساء والتوليد", "طب الأطفال", "الطب النفسي", "طب العيون"],
-            "السمستر الثاني": ["الباطنية", "الجراحة", "النساء والتوليد", "طب الأطفال", "الأنف والأذن والحنجرة", "الأمراض الجلدية"],
-        },
-        "السنة الخامسة": {
-            "السمستر الأول": ["الباطنية", "الجراحة العامة", "النساء والتوليد", "طب الأطفال", "طب الطوارئ", "الطب الشرعي"],
-            "السمستر الثاني": ["الباطنية", "الجراحة", "النساء والتوليد", "طب الأطفال", "طب الأسرة", "الصحة العامة"],
-        },
-        "السنة السادسة": {
-            "السمستر الأول": ["الامتياز - الباطنية", "الامتياز - الجراحة", "الامتياز - النساء والتوليد", "الامتياز - طب الأطفال", "الامتياز - الطوارئ"],
-            "السمستر الثاني": ["الامتياز - طب الأسرة", "الامتياز - الطب النفسي", "الامتياز - الأشعة", "الامتياز - التخدير", "مشروع التخرج"],
-        },
+    """Sennar medicine skeleton: year -> semester -> subject.
+
+    Semesters carry global numbers (Year 3 = semesters 5-6, ...).
+    Year 2 / semester 3 mirrors the official channel's pinned index
+    verbatim (Fariss, 2026-12-21 «طابقة مع القناة»): Embryology,
+    Anatomy, Physiology, Clinical, Hematology with the channel's
+    teacher lines and link items in channel order. Other semesters
+    keep placeholder subject lists until the channel publishes their
+    indexes; channel forwards then file under the channel's names.
+    """
+    placeholder_subjects: Dict[str, List[List[str]]] = {
+        "السنة الأولى": [
+            ["التشريح", "علم الأنسجة", "علم الأجنة", "الكيمياء الحيوية", "الفسيولوجي", "مهارات الاتصال"],
+            ["التشريح", "الفسيولوجي", "الكيمياء الحيوية", "علم الأنسجة", "الوراثة", "الإحصاء الطبي"],
+        ],
+        "السنة الثانية": [
+            [],  # semester 3: channel index below, verbatim
+            ["الجهاز القلبي الوعائي", "الجهاز التنفسي", "الجهاز الهضمي", "الباثولوجي", "الفارماكولوجي", "الطفيليات"],
+        ],
+        "السنة الثالثة": [
+            ["الجهاز البولي", "الغدد الصماء", "الدم والمناعة", "الباثولوجي", "الفارماكولوجي", "المايكروبيولوجي"],
+            ["الباطنية", "الجراحة", "طب المجتمع", "الفارماكولوجي السريري", "الأشعة", "التخدير"],
+        ],
+        "السنة الرابعة": [
+            ["الباطنية", "الجراحة", "النساء والتوليد", "طب الأطفال", "الطب النفسي", "طب العيون"],
+            ["الباطنية", "الجراحة", "النساء والتوليد", "طب الأطفال", "الأنف والأذن والحنجرة", "الأمراض الجلدية"],
+        ],
+        "السنة الخامسة": [
+            ["الباطنية", "الجراحة العامة", "النساء والتوليد", "طب الأطفال", "طب الطوارئ", "الطب الشرعي"],
+            ["الباطنية", "الجراحة", "النساء والتوليد", "طب الأطفال", "طب الأسرة", "الصحة العامة"],
+        ],
+        "السنة السادسة": [
+            ["الامتياز - الباطنية", "الامتياز - الجراحة", "الامتياز - النساء والتوليد", "الامتياز - طب الأطفال", "الامتياز - الطوارئ"],
+            ["الامتياز - طب الأسرة", "الامتياز - الطب النفسي", "الامتياز - الأشعة", "الامتياز - التخدير", "مشروع التخرج"],
+        ],
     }
     structure: Dict[str, Any] = {}
-    for year, semesters in years.items():
+    for year_index, year in enumerate(YEAR_NAMES):
         year_node: Dict[str, Any] = {"desc": "", "sub": {}, "items": []}
-        for semester, subjects in semesters.items():
+        for half, subjects in enumerate(placeholder_subjects[year]):
+            name = semester_name(year_index, half)
+            if year_index == 1 and half == 0:
+                year_node["sub"][name] = channel_index_node()
+                continue
+            if year_index == 0 and half == 1:
+                # Semester 2 mirrors the channel index Fariss sent
+                # verbatim (2026-12-21, order 1a0d06d39aa0).
+                year_node["sub"][name] = semester2_index_node()
+                continue
             semester_node: Dict[str, Any] = {"desc": "", "sub": {}, "items": []}
             for subject in subjects:
                 semester_node["sub"][subject] = _subject_node()
-            year_node["sub"][semester] = semester_node
+            year_node["sub"][name] = semester_node
         structure[year] = year_node
     return structure
+
+
+def _node_item_count(node: Any) -> int:
+    if not isinstance(node, dict):
+        return 0
+    total = len(node.get("items", []) or [])
+    for child in (node.get("sub") or {}).values():
+        total += _node_item_count(child)
+    return total
+
+
+def align_structure_with_channel(structure: Dict[str, Any]) -> Dict[str, Any]:
+    """Rename semesters to global numbering; match Year-2/semester-3
+    subjects to the channel's pinned index verbatim (Fariss, 2026-12-21).
+
+    Idempotent. Content-bearing legacy subjects in semester 3 are kept
+    after the channel subjects so no stored content is ever dropped;
+    empty placeholder subjects are replaced by the channel's names.
+    """
+    if not isinstance(structure, dict):
+        return structure
+    for year_index, year in enumerate(YEAR_NAMES):
+        year_node = structure.get(year)
+        if not isinstance(year_node, dict) or not isinstance(year_node.get("sub"), dict):
+            continue
+        subs = year_node["sub"]
+        renamed: Dict[str, Any] = {}
+        halves = ["السمستر الأول", "السمستر الثاني"]
+        for half in (0, 1):
+            global_name = semester_name(year_index, half)
+            node = None
+            if global_name in subs:
+                node = subs.pop(global_name)
+            elif halves[half] in subs:
+                node = subs.pop(halves[half])
+            if node is not None:
+                renamed[global_name] = node
+        # Any other semester keys (admin-added) keep their names/order.
+        for key, node in subs.items():
+            renamed[key] = node
+        year_node["sub"] = renamed
+    # Year 2, semester 3: subjects match the channel index exactly.
+    year2 = structure.get(YEAR_NAMES[1])
+    if isinstance(year2, dict) and isinstance(year2.get("sub"), dict):
+        sem3_name = semester_name(1, 0)
+        old = year2["sub"].get(sem3_name)
+        if isinstance(old, dict):
+            channel_node = channel_index_node()
+            old_subjects = old.get("sub") or {}
+            merged: Dict[str, Any] = {}
+            for name, fresh in channel_node["sub"].items():
+                existing = old_subjects.get(name)
+                if not isinstance(existing, dict):
+                    merged[name] = fresh
+                    continue
+                # Already channel-named: keep the stored node (stable
+                # item ids/downloads/favorites), refresh the teacher
+                # line, and reconcile link items with the channel
+                # index — channel items first in channel order, then
+                # any admin-added items, nothing dropped.
+                existing["desc"] = fresh["desc"]
+                old_items = list(existing.get("items") or [])
+                reconciled: List[Dict[str, Any]] = []
+                used_ids = set()
+                for fresh_item in fresh["items"]:
+                    match = None
+                    for candidate in old_items:
+                        if id(candidate) in used_ids:
+                            continue
+                        if (
+                            candidate.get("source_channel_message_id")
+                            == fresh_item["source_channel_message_id"]
+                            or candidate.get("url") == fresh_item["url"]
+                        ):
+                            match = candidate
+                            break
+                    if match is None:
+                        reconciled.append(fresh_item)
+                    else:
+                        used_ids.add(id(match))
+                        match["name"] = fresh_item["name"]
+                        match["url"] = fresh_item["url"]
+                        match["channel_url"] = fresh_item["channel_url"]
+                        match["source_channel_message_id"] = fresh_item[
+                            "source_channel_message_id"
+                        ]
+                        reconciled.append(match)
+                for candidate in old_items:
+                    if id(candidate) not in used_ids:
+                        reconciled.append(candidate)
+                for position, item in enumerate(reconciled):
+                    item["order"] = position
+                existing["items"] = reconciled
+                merged[name] = existing
+            for name, node in old_subjects.items():
+                if name in merged:
+                    continue
+                if _node_item_count(node) > 0:
+                    merged[name] = node
+            channel_node["sub"] = merged
+            # Preserve any items stored directly on the semester node.
+            if old.get("items"):
+                channel_node["items"] = list(old["items"])
+            year2["sub"][sem3_name] = channel_node
+    # Year 1, semester 2: buttons match the index Fariss sent
+    # verbatim (2026-12-21, order 1a0d06d39aa0) — subjects and their
+    # entries in index order. Stored content is preserved: matched
+    # subject/entry folders keep their nodes, content-bearing legacy
+    # subjects stay after the index subjects, nothing is dropped.
+    year1 = structure.get(YEAR_NAMES[0])
+    if isinstance(year1, dict) and isinstance(year1.get("sub"), dict):
+        sem2_name = semester_name(0, 1)
+        old = year1["sub"].get(sem2_name)
+        if isinstance(old, dict):
+            fresh_node = semester2_index_node()
+            old_subjects = old.get("sub") or {}
+            # Pathology branches (Fariss, 2026-12-21, order
+            # 435dc79fb8ca): fold any stored top-level Microbiology /
+            # Virology / Immunology / Mycology nodes (and English-named
+            # branches already inside Pathology) into Pathology under
+            # his Arabic branch names, preserving every stored entry
+            # and item before the index merge below runs.
+            old_pathology = old_subjects.get("Pathology")
+            if isinstance(old_pathology, dict):
+                old_path_sub = old_pathology.setdefault("sub", {})
+                for english, arabic in PATHOLOGY_BRANCHES:
+                    branch = old_subjects.pop(english, None)
+                    if not isinstance(branch, dict):
+                        branch = old_path_sub.pop(english, None)
+                    if not isinstance(branch, dict):
+                        continue
+                    teacher = (branch.get("desc") or "").replace(
+                        english, "").strip()
+                    branch["desc"] = f"{english} {teacher}".strip()
+                    current = old_path_sub.get(arabic)
+                    if isinstance(current, dict):
+                        def _fold_into(dst: Dict[str, Any],
+                                       src: Dict[str, Any]) -> None:
+                            seen = {i.get("id") for i in
+                                    (dst.get("items") or [])
+                                    if isinstance(i, dict)}
+                            for item in src.get("items") or []:
+                                if isinstance(item, dict) and \
+                                        item.get("id") not in seen:
+                                    dst.setdefault("items", []).append(item)
+                            for child_name, child_node in (
+                                    src.get("sub") or {}).items():
+                                existing_child = dst.setdefault(
+                                    "sub", {}).get(child_name)
+                                if isinstance(existing_child, dict) and \
+                                        isinstance(child_node, dict):
+                                    _fold_into(existing_child, child_node)
+                                else:
+                                    dst["sub"][child_name] = child_node
+                        _fold_into(current, branch)
+                        current["desc"] = branch["desc"]
+                    else:
+                        old_path_sub[arabic] = branch
+
+            def _merge_entry(fresh: Dict[str, Any], existing: Any) -> Dict[str, Any]:
+                if not isinstance(existing, dict):
+                    return fresh
+                merged_sub: Dict[str, Any] = {}
+                old_sub = existing.get("sub") or {}
+                for child_name, child_fresh in (fresh.get("sub") or {}).items():
+                    merged_sub[child_name] = _merge_entry(
+                        child_fresh, old_sub.get(child_name))
+                for child_name, child_node in old_sub.items():
+                    if child_name in merged_sub:
+                        continue
+                    if _node_item_count(child_node) > 0:
+                        merged_sub[child_name] = child_node
+                existing["sub"] = merged_sub
+                return existing
+
+            merged_subjects: Dict[str, Any] = {}
+            for name, fresh in fresh_node["sub"].items():
+                existing = old_subjects.get(name)
+                if not isinstance(existing, dict):
+                    merged_subjects[name] = fresh
+                    continue
+                existing["desc"] = fresh["desc"]
+                merged_subjects[name] = _merge_entry(fresh, existing)
+            for name, node in old_subjects.items():
+                if name in merged_subjects:
+                    continue
+                if _node_item_count(node) > 0:
+                    merged_subjects[name] = node
+            fresh_node["sub"] = merged_subjects
+            if old.get("items"):
+                fresh_node["items"] = list(old["items"])
+            year1["sub"][sem2_name] = fresh_node
+    # Main menu order (Fariss, 2026-12-21 «رتب ازرار القائمة الرئيسية
+    # حسب الترتيب»): the six years first, in order; any other root
+    # sections after them. CHANNEL_SECTION stays last and is hidden
+    # from the main menu (see keyboard/_send_home) — it is now only
+    # the inbox for newly captured channel posts.
+    ordered: Dict[str, Any] = {}
+    for year in YEAR_NAMES:
+        if year in structure:
+            ordered[year] = structure[year]
+    for key, node in structure.items():
+        if key not in ordered and key != CHANNEL_SECTION:
+            ordered[key] = node
+    if CHANNEL_SECTION in structure:
+        ordered[CHANNEL_SECTION] = structure[CHANNEL_SECTION]
+    return ordered
+
+
+def absorb_channel_index_duplicate(data: Dict[str, Any]) -> None:
+    """Fold the channel section's semester-3 duplicate into Year 2.
+
+    Fariss (2026-12-21, order 1a0d06d39aa0) ordered the channel
+    button removed from the main menu: the channel indexes now live
+    inside the years (semesters 2 and 3), so the channel section's
+    copy of the semester-3 index is a duplicate. Its items are
+    merged into Year 2 / semester 3 (matched by channel message id
+    or URL; the main copy wins), favorites/history pointing at the
+    duplicate copies are remapped to the main copies, and the
+    duplicate node is removed. The channel section itself remains
+    as the inbox for newly captured channel posts.
+    """
+    structure = data.get("structure")
+    if not isinstance(structure, dict):
+        return
+    channel_node = structure.get(CHANNEL_SECTION)
+    if not isinstance(channel_node, dict):
+        return
+    channel_sub = channel_node.get("sub") or {}
+    duplicate = channel_sub.get(CHANNEL_INDEX_SEMESTER)
+    if not isinstance(duplicate, dict):
+        return
+    year2 = structure.get(YEAR_NAMES[1])
+    main_sem3 = None
+    if isinstance(year2, dict):
+        main_sem3 = (year2.get("sub") or {}).get(semester_name(1, 0))
+    if not isinstance(main_sem3, dict):
+        # No main semester-3 node to absorb into: move the duplicate
+        # whole into Year 2 instead of dropping its content.
+        if not isinstance(year2, dict):
+            year2 = {"desc": "", "sub": {}, "items": []}
+            structure[YEAR_NAMES[1]] = year2
+        year2.setdefault("sub", {})[semester_name(1, 0)] = duplicate
+        del channel_sub[CHANNEL_INDEX_SEMESTER]
+        return
+    id_map: Dict[str, str] = {}
+    if isinstance(main_sem3, dict):
+        main_subjects = main_sem3.get("sub") or {}
+        for subject, dup_node in (duplicate.get("sub") or {}).items():
+            if not isinstance(dup_node, dict):
+                continue
+            main_node = main_subjects.get(subject)
+            if not isinstance(main_node, dict):
+                # Subject only exists in the duplicate: move it whole.
+                main_subjects[subject] = dup_node
+                continue
+            main_items = main_node.setdefault("items", [])
+            for dup_item in dup_node.get("items") or []:
+                match = None
+                for candidate in main_items:
+                    if (
+                        dup_item.get("source_channel_message_id")
+                        and candidate.get("source_channel_message_id")
+                        == dup_item.get("source_channel_message_id")
+                    ) or (
+                        dup_item.get("url")
+                        and candidate.get("url") == dup_item.get("url")
+                    ):
+                        match = candidate
+                        break
+                if match is None:
+                    main_items.append(dup_item)
+                elif dup_item.get("id") and match.get("id"):
+                    id_map[str(dup_item["id"])] = str(match["id"])
+            for position, item in enumerate(main_items):
+                item["order"] = position
+            # Preserve any sub-folders only the duplicate had.
+            main_sub = main_node.setdefault("sub", {})
+            for child_name, child_node in (dup_node.get("sub") or {}).items():
+                if child_name not in main_sub and _node_item_count(child_node) > 0:
+                    main_sub[child_name] = child_node
+        if duplicate.get("items"):
+            main_sem3.setdefault("items", []).extend(duplicate["items"])
+    if id_map:
+        for record in (data.get("users") or {}).values():
+            if not isinstance(record, dict):
+                continue
+            favorites = record.get("favorites") or []
+            record["favorites"] = [
+                id_map.get(str(fid), fid) for fid in favorites]
+            for entry in record.get("history") or []:
+                if isinstance(entry, dict) and str(entry.get("id")) in id_map:
+                    entry["id"] = id_map[str(entry["id"])]
+    del channel_sub[CHANNEL_INDEX_SEMESTER]
 
 
 def default_data() -> Dict[str, Any]:
@@ -337,7 +914,14 @@ def default_data() -> Dict[str, Any]:
             "pinned": "",
             "root_desc": "",
             "seeded_skeleton": True,
+            "channel": {
+                "username": CHANNEL_USERNAME,
+                "url": CHANNEL_URL,
+                "title": CHANNEL_TITLE,
+                "desc": CHANNEL_DESC,
+            },
         },
+        "channel_seen": [],
         "users": {},
         "admins": [PRIMARY_ADMIN_ID],
         "chat_paths": {},
@@ -359,25 +943,75 @@ def fold_text(text: str) -> str:
 
 
 class DataStore:
-    """JSON storage with atomic writes, daily backups, and normalization."""
+    """JSON storage with an in-memory cache, atomic writes, daily backups.
 
-    def __init__(self, path: Path | str = DATA_FILE):
+    The library tree is loaded once and served from memory; saves are
+    write-through (optionally debounced to coalesce bursts under load).
+    A lock serializes cache access so threaded handlers stay consistent.
+    """
+
+    def __init__(self, path: Path | str = DATA_FILE, write_debounce: float = 0.0):
         self.path = Path(path)
         self.backup_dir = self.path.parent / "backups"
+        self._cache: Optional[Dict[str, Any]] = None
+        self._cache_stamp: Optional[Tuple[int, int]] = None
+        self._lock = threading.RLock()
+        self._write_lock = threading.Lock()
+        self.write_debounce = float(write_debounce)
+        self._dirty = False
+        self._flush_timer: Optional[threading.Timer] = None
+
+    def _file_stamp(self) -> Optional[Tuple[int, int]]:
+        try:
+            stat = self.path.stat()
+            return (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            return None
 
     def load(self) -> Dict[str, Any]:
-        if not self.path.exists():
-            return default_data()
-        try:
-            with self.path.open("r", encoding="utf-8") as fh:
-                raw = json.load(fh)
-            if not isinstance(raw, dict):
-                raise ValueError("data root is not an object")
-            return self.normalize(raw)
-        except Exception:
-            logger.exception("Could not read %s; starting from a safe default", self.path)
-            self._backup_corrupt_file()
-            return default_data()
+        with self._lock:
+            # Serve from memory; a cheap stat() catches external edits or
+            # corruption of data.json and forces a safe re-read.
+            if self._cache is not None and not self._dirty and self._file_stamp() == self._cache_stamp:
+                return self._cache
+            if self._cache is not None and self._dirty:
+                return self._cache
+            if not self.path.exists():
+                self._cache = default_data()
+                self._cache_stamp = None
+                return self._cache
+            try:
+                with self.path.open("r", encoding="utf-8") as fh:
+                    raw = json.load(fh)
+                if not isinstance(raw, dict):
+                    raise ValueError("data root is not an object")
+                self._cache = self.normalize(raw)
+                self._cache_stamp = self._file_stamp()
+                return self._cache
+            except Exception:
+                logger.exception("Could not read %s; starting from a safe default", self.path)
+                self._backup_corrupt_file()
+                self._cache = default_data()
+                self._cache_stamp = self._file_stamp()
+                return self._cache
+
+    def flush(self) -> None:
+        """Persist pending debounced writes immediately.
+
+        The snapshot is taken under the lock but the disk write happens
+        outside it, so a slow fsync never stalls interactive handlers.
+        """
+        snapshot: Optional[Dict[str, Any]] = None
+        with self._lock:
+            if self._flush_timer is not None:
+                self._flush_timer.cancel()
+                self._flush_timer = None
+            if self._dirty and self._cache is not None:
+                snapshot = copy.deepcopy(self._cache)
+                self._dirty = False
+        if snapshot is not None:
+            with self._write_lock:
+                self._write_atomic(snapshot)
 
     def _backup_corrupt_file(self) -> None:
         try:
@@ -403,7 +1037,24 @@ class DataStore:
             logger.exception("Daily backup failed")
 
     def save(self, data: Dict[str, Any]) -> None:
-        data = self.normalize(copy.deepcopy(data))
+        with self._lock:
+            # Fast path: the cached object was normalized at load and every
+            # mutating operation maintains the schema (order/comment fields
+            # included), so re-walking the whole tree per save is wasteful
+            # under load. Foreign dicts still get full normalization.
+            normalized = data if data is self._cache else self.normalize(data)
+            self._cache = normalized
+            if self.write_debounce > 0:
+                self._dirty = True
+                if self._flush_timer is None:
+                    self._flush_timer = threading.Timer(self.write_debounce, self.flush)
+                    self._flush_timer.daemon = True
+                    self._flush_timer.start()
+                return
+            self._write_atomic(normalized)
+            self._dirty = False
+
+    def _write_atomic(self, data: Dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._daily_backup()
         fd, tmp_name = tempfile.mkstemp(prefix=f".{self.path.name}.", dir=str(self.path.parent))
@@ -414,6 +1065,7 @@ class DataStore:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_name, self.path)
+            self._cache_stamp = self._file_stamp()
         finally:
             if os.path.exists(tmp_name):
                 os.unlink(tmp_name)
@@ -440,18 +1092,36 @@ class DataStore:
         return restored
 
     def normalize(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        base = default_data()
         if not isinstance(data, dict):
-            return base
-        for key, value in base.items():
-            data.setdefault(key, copy.deepcopy(value))
+            return default_data()
+        # Cheap defaults inline; the 368-node skeleton is built only when
+        # the structure is actually empty (see below), never per request.
+        data.setdefault("structure", {})
+        data.setdefault("settings", {})
+        data.setdefault("users", {})
+        data.setdefault("admins", [PRIMARY_ADMIN_ID])
+        data.setdefault("chat_paths", {})
+        data.setdefault("chat_pages", {})
+        data.setdefault("edit_mode", {})
+        data.setdefault("pending", {})
+        data.setdefault("scheduled", [])
+        data.setdefault("stats", {"downloads_total": 0, "downloads_by_day": {}})
         if not isinstance(data.get("structure"), dict):
             data["structure"] = {}
         if not isinstance(data.get("settings"), dict):
             data["settings"] = {}
-        data["settings"].setdefault("start_msg", base["settings"]["start_msg"])
+        data["settings"].setdefault("start_msg", START_MSG_DEFAULT)
         data["settings"].setdefault("pinned", "")
         data["settings"].setdefault("root_desc", "")
+        if not isinstance(data["settings"].get("channel"), dict):
+            data["settings"]["channel"] = {
+                "username": CHANNEL_USERNAME,
+                "url": CHANNEL_URL,
+                "title": CHANNEL_TITLE,
+                "desc": CHANNEL_DESC,
+            }
+        if not isinstance(data.get("channel_seen"), list):
+            data["channel_seen"] = []
         if not isinstance(data.get("users"), dict):
             data["users"] = {}
         for record in data["users"].values():
@@ -463,6 +1133,8 @@ class DataStore:
             data["chat_paths"] = {}
         if not isinstance(data.get("chat_pages"), dict):
             data["chat_pages"] = {}
+        if not isinstance(data.get("edit_mode"), dict):
+            data["edit_mode"] = {}
         if not isinstance(data.get("pending"), dict):
             data["pending"] = {}
         if not isinstance(data.get("scheduled"), list):
@@ -486,12 +1158,29 @@ class DataStore:
         data["admins"] = admins
 
         data["structure"] = self._normalize_structure(data["structure"])
+        # Global semester numbering + channel-matched semester-3
+        # subjects (Fariss, 2026-12-21). Runs on every load; idempotent.
+        data["structure"] = align_structure_with_channel(data["structure"])
+        # Channel indexes live inside the years now; fold the channel
+        # section's semester-3 duplicate into Year 2 (Fariss,
+        # 2026-12-21). Runs after alignment; idempotent.
+        absorb_channel_index_duplicate(data)
         if not data["structure"] and not data["settings"].get("seeded_skeleton"):
             data["structure"] = sennar_skeleton()
             data["settings"]["seeded_skeleton"] = True
 
+        def _remap_semester_path(path: List[Any]) -> List[str]:
+            parts = [str(part) for part in path]
+            if len(parts) >= 2 and parts[0] in YEAR_NAMES:
+                year_index = YEAR_NAMES.index(parts[0])
+                if parts[1] == "السمستر الأول":
+                    parts[1] = semester_name(year_index, 0)
+                elif parts[1] == "السمستر الثاني":
+                    parts[1] = semester_name(year_index, 1)
+            return parts
+
         data["chat_paths"] = {
-            str(chat_id): [str(part) for part in path]
+            str(chat_id): _remap_semester_path(path)
             for chat_id, path in data["chat_paths"].items()
             if isinstance(path, list)
         }
@@ -520,7 +1209,7 @@ class DataStore:
         sub = node.get("sub") if isinstance(node.get("sub"), dict) else {}
         items = node.get("items") if isinstance(node.get("items"), list) else []
         clean_items: List[Dict[str, Any]] = []
-        for item in items:
+        for index, item in enumerate(items):
             if not isinstance(item, dict) or not item.get("name"):
                 continue
             clean = dict(item)
@@ -532,12 +1221,47 @@ class DataStore:
             except Exception:
                 clean["downloads"] = 0
             clean.setdefault("added_at", "")
+            # Backward-compatible schema additions (2026-12-21): explicit
+            # display order, admin comment, Telegram file_unique_id.
+            try:
+                clean["order"] = int(clean.get("order"))
+            except Exception:
+                clean["order"] = index
+            clean["comment"] = str(clean.get("comment") or "")[:COMMENT_MAX_CHARS]
+            if clean.get("file_unique_id") is not None:
+                clean["file_unique_id"] = str(clean["file_unique_id"])
             clean_items.append(clean)
+        clean_items.sort(key=lambda it: it["order"])  # stable: keeps prior order
+        # Fariss (2026-12-21): buttons follow the channel's own order.
+        # Channel-origin items keep their relative posting order
+        # (channel_message_id ascending) in whatever section they sit;
+        # in the channel section itself that is the full button order.
+        channel_slots = [
+            pos for pos, it in enumerate(clean_items)
+            if int(it.get("channel_message_id") or 0) > 0
+            # Fariss's manual reorder (edit mode, 2026-12-21) wins over
+            # channel posting order for the items he moved himself.
+            and not it.get("manual_order")
+        ]
+        if len(channel_slots) > 1:
+            ordered_channel = sorted(
+                (clean_items[pos] for pos in channel_slots),
+                key=lambda it: int(it.get("channel_message_id") or 0),
+            )
+            for pos, it in zip(channel_slots, ordered_channel):
+                clean_items[pos] = it
+        for position, clean in enumerate(clean_items):
+            clean["order"] = position
         return {
             "desc": str(node.get("desc") or ""),
             "sub": self._normalize_structure(sub),
             "items": clean_items,
         }
+
+    @staticmethod
+    def renumber_items(node: Dict[str, Any]) -> None:
+        for position, item in enumerate(node.get("items", [])):
+            item["order"] = position
 
     def get_node(
         self, data: Dict[str, Any], path: Iterable[str], create: bool = False
@@ -659,7 +1383,100 @@ class DataStore:
             raise ValueError("يوجد قسم أو محتوى بنفس الاسم هنا.")
         item.setdefault("id", new_item_id())
         item.setdefault("downloads", 0)
-        node.setdefault("items", []).append(item)
+        item.setdefault("comment", "")
+        items = node.setdefault("items", [])
+        item["order"] = len(items)
+        items.append(item)
+
+    def preview_batch(
+        self, data: Dict[str, Any], path: List[str], items: List[Dict[str, Any]]
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """Split a forwarded batch into (to_add, skipped_duplicate_names).
+
+        Duplicates are detected by file_unique_id within the batch itself
+        and against items already present in the target section.
+        """
+        node = self.get_node(data, path) or {"sub": {}, "items": []}
+        seen = {
+            str(it.get("file_unique_id"))
+            for it in node.get("items", [])
+            if it.get("file_unique_id")
+        }
+        to_add: List[Dict[str, Any]] = []
+        skipped: List[str] = []
+        for item in items:
+            unique = str(item.get("file_unique_id") or "")
+            if unique and unique in seen:
+                skipped.append(str(item.get("name") or "عنصر"))
+                continue
+            if unique:
+                seen.add(unique)
+            to_add.append(item)
+        return to_add, skipped
+
+    def add_batch(
+        self, data: Dict[str, Any], path: List[str], items: List[Dict[str, Any]]
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """Add a forwarded batch in order; returns (added, skipped_names)."""
+        node = self.get_node(data, path, create=True)
+        assert node is not None
+        to_add, skipped = self.preview_batch(data, path, items)
+        added: List[Dict[str, Any]] = []
+        for item in to_add:
+            base_name = str(item.get("name") or "ملف")
+            name = base_name
+            suffix = 2
+            while name in self.entry_names(node):
+                name = f"{base_name} ({suffix})"
+                suffix += 1
+            item["name"] = name
+            item.setdefault("id", new_item_id())
+            item.setdefault("downloads", 0)
+            item["comment"] = str(item.get("comment") or "")[:COMMENT_MAX_CHARS]
+            node.setdefault("items", []).append(item)
+            added.append(item)
+        self.renumber_items(node)
+        return added, skipped
+
+    def set_item_comment(
+        self, data: Dict[str, Any], path: List[str], item_id: str, comment: str
+    ) -> Optional[Dict[str, Any]]:
+        node = self.get_node(data, path)
+        if node is None:
+            return None
+        for item in node.get("items", []):
+            if str(item.get("id")) == str(item_id):
+                item["comment"] = (comment or "").strip()[:COMMENT_MAX_CHARS]
+                return item
+        return None
+
+    def move_item_to_position(
+        self, data: Dict[str, Any], path: List[str], item_id: str, position: int
+    ) -> Optional[int]:
+        """Move an item to a 1-based position; returns its new 1-based spot."""
+        node = self.get_node(data, path)
+        if node is None:
+            return None
+        items = node.get("items", [])
+        index = next((i for i, it in enumerate(items) if str(it.get("id")) == str(item_id)), None)
+        if index is None:
+            return None
+        target = min(max(int(position) - 1, 0), len(items) - 1)
+        item = items.pop(index)
+        item["manual_order"] = True
+        items.insert(target, item)
+        self.renumber_items(node)
+        return target + 1
+
+    def sort_items_alpha(self, data: Dict[str, Any], path: List[str]) -> bool:
+        node = self.get_node(data, path)
+        if node is None or len(node.get("items", [])) < 2:
+            return False
+        node["items"].sort(key=lambda it: fold_text(str(it.get("name") or "")))
+        for item in node["items"]:
+            item["manual_order"] = True
+        self.renumber_items(node)
+        return True
 
     def delete_entry(self, data: Dict[str, Any], path: List[str], name: str) -> Tuple[str, str]:
         node = self.get_node(data, path)
@@ -672,6 +1489,7 @@ class DataStore:
         for idx, item in enumerate(items):
             if str(item.get("name")) == name:
                 del items[idx]
+                self.renumber_items(node)
                 return "محتوى", name
         raise ValueError("العنصر غير موجود.")
 
@@ -709,6 +1527,147 @@ class DataStore:
             raise ValueError("العنصر غير موجود.")
         src["items"] = [i for i in src.get("items", []) if str(i.get("name")) != name]
         dest.setdefault("items", []).append(item)
+        self.renumber_items(src)
+        self.renumber_items(dest)
+
+    # ---------- edit mode: copy + drag-style reordering ----------
+
+    @staticmethod
+    def _copy_name(dest: Dict[str, Any], name: str) -> str:
+        taken = set(dest.get("sub", {}).keys()) | {
+            str(i.get("name")) for i in dest.get("items", [])
+        }
+        if name not in taken:
+            return name
+        candidate = f"{name} (نسخة)"
+        counter = 2
+        while candidate in taken:
+            candidate = f"{name} (نسخة {counter})"
+            counter += 1
+        return candidate
+
+    @staticmethod
+    def _fresh_copy_item(item: Dict[str, Any], name: str) -> Dict[str, Any]:
+        copied = copy.deepcopy(item)
+        copied["id"] = new_item_id()
+        copied["name"] = name
+        copied["downloads"] = 0
+        copied["added_at"] = now_iso()
+        # A copy is a new entry, not the channel original: dropping the
+        # channel provenance keeps dedupe and posting-order sorting
+        # from treating it as the captured post.
+        copied.pop("channel_message_id", None)
+        copied.pop("source_channel_message_id", None)
+        copied.pop("manual_order", None)
+        return copied
+
+    def _fresh_copy_node(self, node: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "desc": str(node.get("desc") or ""),
+            "sub": {
+                name: self._fresh_copy_node(child)
+                for name, child in node.get("sub", {}).items()
+            },
+            "items": [
+                self._fresh_copy_item(item, str(item.get("name") or "محتوى"))
+                for item in node.get("items", [])
+            ],
+        }
+
+    def copy_entry(
+        self, data: Dict[str, Any], path: List[str], name: str, dest_path: List[str]
+    ) -> str:
+        """Deep-copy a section or item; returns the copy's (unique) name."""
+        src = self.get_node(data, path)
+        dest = self.get_node(data, dest_path, create=True)
+        if src is None or dest is None:
+            raise ValueError("المسار غير موجود.")
+        new_name = self._copy_name(dest, name)
+        if name in src.get("sub", {}):
+            if dest_path[: len(path) + 1] == path + [name]:
+                raise ValueError("لا يمكن نسخ قسم إلى داخل نفسه أو أحد فروعه.")
+            dest.setdefault("sub", {})[new_name] = self._fresh_copy_node(src["sub"][name])
+            return new_name
+        item = self.find_item(src, name)
+        if item is None:
+            raise ValueError("العنصر غير موجود.")
+        dest.setdefault("items", []).append(self._fresh_copy_item(item, new_name))
+        self.renumber_items(dest)
+        return new_name
+
+    def entry_position(
+        self, data: Dict[str, Any], path: List[str], name: str
+    ) -> Optional[Tuple[str, int, int]]:
+        """(kind, 1-based position, group size) within its own group."""
+        node = self.get_node(data, path)
+        if node is None:
+            return None
+        folders = list(node.get("sub", {}).keys())
+        if name in folders:
+            return "قسم", folders.index(name) + 1, len(folders)
+        items = node.get("items", [])
+        for index, item in enumerate(items):
+            if str(item.get("name")) == name:
+                return "محتوى", index + 1, len(items)
+        return None
+
+    def move_entry_by(
+        self, data: Dict[str, Any], path: List[str], name: str, delta: int
+    ) -> Optional[int]:
+        """Shift an entry one step within its group; new 1-based spot."""
+        node = self.get_node(data, path)
+        if node is None:
+            return None
+        if name in node.get("sub", {}):
+            keys = list(node["sub"].keys())
+            index = keys.index(name)
+            target = index + delta
+            if target < 0 or target >= len(keys):
+                return index + 1
+            keys[index], keys[target] = keys[target], keys[index]
+            node["sub"] = {key: node["sub"][key] for key in keys}
+            return target + 1
+        items = node.get("items", [])
+        index = next(
+            (i for i, it in enumerate(items) if str(it.get("name")) == name), None
+        )
+        if index is None:
+            return None
+        target = index + delta
+        if target < 0 or target >= len(items):
+            return index + 1
+        items[index], items[target] = items[target], items[index]
+        items[target]["manual_order"] = True
+        self.renumber_items(node)
+        return target + 1
+
+    def move_entry_to_position(
+        self, data: Dict[str, Any], path: List[str], name: str, position: int
+    ) -> Optional[int]:
+        """Move an entry to a 1-based spot in its group (clamped)."""
+        node = self.get_node(data, path)
+        if node is None:
+            return None
+        if name in node.get("sub", {}):
+            keys = list(node["sub"].keys())
+            index = keys.index(name)
+            target = min(max(int(position) - 1, 0), len(keys) - 1)
+            key = keys.pop(index)
+            keys.insert(target, key)
+            node["sub"] = {k: node["sub"][k] for k in keys}
+            return target + 1
+        items = node.get("items", [])
+        index = next(
+            (i for i, it in enumerate(items) if str(it.get("name")) == name), None
+        )
+        if index is None:
+            return None
+        target = min(max(int(position) - 1, 0), len(items) - 1)
+        item = items.pop(index)
+        item["manual_order"] = True
+        items.insert(target, item)
+        self.renumber_items(node)
+        return target + 1
 
     def all_folder_paths(self, data: Dict[str, Any]) -> List[List[str]]:
         paths: List[List[str]] = [[]]
@@ -728,7 +1687,14 @@ class DataStore:
         results: List[Tuple[List[str], Dict[str, Any]]] = []
         for path, item in self.iter_items(data):
             haystack = fold_text(
-                " ".join([str(item.get("name") or ""), str(item.get("caption") or ""), " ".join(path)])
+                " ".join(
+                    [
+                        str(item.get("name") or ""),
+                        str(item.get("caption") or ""),
+                        str(item.get("comment") or ""),
+                        " ".join(path),
+                    ]
+                )
             )
             if folded in haystack:
                 results.append((path, item))
@@ -785,6 +1751,10 @@ class DataStore:
         def walk(node: Dict[str, Any], depth: int) -> None:
             indent = "  " * depth
             for name, child in node.get("sub", {}).items():
+                if depth == 0 and name == CHANNEL_SECTION:
+                    # New-posts inbox, not a main-menu section
+                    # (Fariss, 2026-12-21).
+                    continue
                 child_sections, child_items = self.subtree_counts(child)
                 lines.append(f"{indent}📁 {name} ({child_sections} قسم، {child_items} محتوى)")
                 for item in child.get("items", []):
@@ -839,6 +1809,53 @@ def message_caption(message: Any) -> str:
     return (getattr(message, "caption", None) or "").strip()
 
 
+def is_forwarded(message: Any) -> bool:
+    """True when the message arrived via Telegram forwarding (any API era)."""
+    return any(
+        getattr(message, attr, None)
+        for attr in ("forward_origin", "forward_from", "forward_from_chat", "forward_date", "forward_sender_name")
+    )
+
+
+def forwarded_channel_origin(message: Any) -> Optional[tuple]:
+    """(channel username, channel message_id) when forwarded from a channel.
+
+    Fariss (2026-12-21) cannot add the bot as a channel admin, so the
+    ordered channel import also runs on posts he forwards to the bot:
+    Telegram stamps the origin channel + original message_id on every
+    forwarded channel post (forward_origin in Bot API 7+, the legacy
+    forward_from_chat/forward_from_message_id pair before that).
+    """
+    origin = getattr(message, "forward_origin", None)
+    if origin is not None:
+        chat = getattr(origin, "chat", None)
+        username = str(getattr(chat, "username", "") or "")
+        if username:
+            return username, int(getattr(origin, "message_id", 0) or 0)
+    chat = getattr(message, "forward_from_chat", None)
+    if chat is not None:
+        username = str(getattr(chat, "username", "") or "")
+        if username:
+            return username, int(getattr(message, "forward_from_message_id", 0) or 0)
+    return None
+
+
+def media_unique_id(message: Any) -> str:
+    """Stable Telegram file_unique_id of the message media ('' if none)."""
+    for attr, _item_type in MEDIA_FIELDS:
+        media = getattr(message, attr, None)
+        if not media:
+            continue
+        if attr == "photo":
+            photo = media[-1] if isinstance(media, (list, tuple)) else media
+            unique = getattr(photo, "file_unique_id", None)
+        else:
+            unique = getattr(media, "file_unique_id", None)
+        if unique:
+            return str(unique)
+    return ""
+
+
 def extract_payload(message: Any, name: str, user_id: int) -> Optional[Dict[str, Any]]:
     item: Dict[str, Any] = {
         "id": new_item_id(),
@@ -862,6 +1879,9 @@ def extract_payload(message: Any, name: str, user_id: int) -> Optional[Dict[str,
             file_id = getattr(media, "file_id", None)
         if file_id:
             item.update({"type": item_type, "file_id": str(file_id)})
+            unique_id = media_unique_id(message)
+            if unique_id:
+                item["file_unique_id"] = unique_id
             return item
 
     text = message_text(message)
@@ -889,6 +1909,116 @@ def bulk_item_name(message: Any, fallback_index: int) -> str:
     if text and URL_RE.match(text):
         return f"رابط {fallback_index}"
     return f"ملف {fallback_index}"
+
+
+def retry_after_seconds(exc: Exception) -> Optional[float]:
+    """Extract Telegram's retry_after (429) from an API exception, if any."""
+    candidates = [
+        getattr(exc, "result_json", None),
+        getattr(getattr(exc, "result", None), "json", None),
+    ]
+    for candidate in candidates:
+        try:
+            payload = candidate() if callable(candidate) else candidate
+            if isinstance(payload, dict):
+                params = payload.get("parameters") or {}
+                if params.get("retry_after") is not None:
+                    return float(params["retry_after"])
+        except Exception:
+            continue
+    match = re.search(r"retry after (\d+)", str(exc), re.IGNORECASE)
+    return float(match.group(1)) if match else None
+
+
+class SendQueue:
+    """Priority send queue pacing Telegram API calls under its rate limits.
+
+    Telegram allows roughly 30 messages/second globally for a bot. A single
+    worker drains a priority heap (interactive replies first, broadcasts
+    last) at a safe sustained rate, retrying 429s after retry_after, so a
+    burst of 1,000 students degrades into a short queue instead of errors
+    or dropped updates. Handlers only enqueue, so they return instantly.
+    """
+
+    PRIORITY_INTERACTIVE = 0
+    PRIORITY_BROADCAST = 5
+
+    def __init__(
+        self,
+        rate_per_sec: float = SEND_RATE_PER_SEC,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        import concurrent.futures
+        import heapq
+
+        self._heapq = heapq
+        self._futures = concurrent.futures
+        self.rate = max(1.0, float(rate_per_sec))
+        self.sleep = sleep
+        self.clock = clock
+        self._heap: List[Tuple[int, int, Callable[[], Any], Any]] = []
+        self._seq = 0
+        self._cond = threading.Condition()
+        self._stopped = False
+        self._last_send_at = 0.0
+        self._worker = threading.Thread(target=self._run, name="apex-send-queue", daemon=True)
+        self._worker.start()
+
+    def submit(self, fn: Callable[[], Any], priority: int = PRIORITY_INTERACTIVE):
+        future = self._futures.Future()
+        with self._cond:
+            self._seq += 1
+            self._heapq.heappush(self._heap, (int(priority), self._seq, fn, future))
+            self._cond.notify()
+        return future
+
+    def qsize(self) -> int:
+        with self._cond:
+            return len(self._heap)
+
+    def stop(self) -> None:
+        with self._cond:
+            self._stopped = True
+            self._cond.notify()
+
+    def _pace(self) -> None:
+        interval = 1.0 / self.rate
+        now = self.clock()
+        wait = self._last_send_at + interval - now
+        if wait > 0:
+            self.sleep(wait)
+        self._last_send_at = self.clock()
+
+    def _run(self) -> None:
+        while True:
+            with self._cond:
+                while not self._heap and not self._stopped:
+                    self._cond.wait(timeout=1.0)
+                if self._stopped and not self._heap:
+                    return
+                _priority, _seq, fn, future = self._heapq.heappop(self._heap)
+            if future.cancelled():
+                continue
+            result = None
+            error: Optional[Exception] = None
+            for _attempt in range(4):
+                self._pace()
+                try:
+                    result = fn()
+                    error = None
+                    break
+                except Exception as exc:  # noqa: BLE001 - delivered to future
+                    error = exc
+                    wait = retry_after_seconds(exc)
+                    if wait is None:
+                        break
+                    self.sleep(min(wait, 60))
+            if error is not None:
+                if not future.done():
+                    future.set_exception(error)
+            elif not future.done():
+                future.set_result(result)
 
 
 class RateLimiter:
@@ -928,35 +2058,108 @@ class BotService:
         store: DataStore,
         sleep: Callable[[float], None] = time.sleep,
         rate_limiter: Optional[RateLimiter] = None,
+        send_queue: Optional[SendQueue] = None,
+        batch_debounce: Optional[float] = BATCH_DEBOUNCE_SECONDS,
     ):
         self.bot = bot
         self.store = store
         self.sleep = sleep
         self.rate_limiter = rate_limiter or RateLimiter()
+        self.send_queue = send_queue
+        self.batch_debounce = batch_debounce
+        # Serializes state mutations across handler threads; handlers are
+        # in-memory dict work plus enqueued sends, so this stays fast.
+        self._lock = threading.RLock()
+        self._batch_timers: Dict[int, threading.Timer] = {}
 
     # ---------- entry points ----------
     def handle_message(self, message: Any) -> None:
-        try:
-            self._handle_message(message)
-        except Exception:
-            logger.exception("Unhandled error while processing a Telegram message")
+        with self._lock:
             try:
-                data = self.store.load()
-                path = self.store.get_path(data, int(message.chat.id))
-                self._send(
-                    int(message.chat.id),
-                    "⚠️ حدث خطأ غير متوقع، لكن البوت ما زال يعمل. جرّب مرة أخرى أو اضغط 🏠 الرئيسية.",
-                    self.keyboard(int(message.from_user.id), path, data),
-                )
+                self._handle_message(message)
             except Exception:
-                logger.exception("Could not send the fallback error message")
+                logger.exception("Unhandled error while processing a Telegram message")
+                try:
+                    data = self.store.load()
+                    path = self.store.get_path(data, int(message.chat.id))
+                    self._send(
+                        int(message.chat.id),
+                        "⚠️ حدث خطأ غير متوقع، لكن البوت ما زال يعمل. جرّب مرة أخرى أو اضغط 🏠 الرئيسية.",
+                        self.keyboard(int(message.from_user.id), path, data),
+                    )
+                except Exception:
+                    logger.exception("Could not send the fallback error message")
 
     def handle_callback(self, call: Any) -> None:
-        try:
-            self._handle_callback(call)
-        except Exception:
-            logger.exception("Unhandled error while processing a callback query")
-            self._answer_callback(call, "⚠️ حدث خطأ، جرّب مرة أخرى.")
+        with self._lock:
+            try:
+                self._handle_callback(call)
+            except Exception:
+                logger.exception("Unhandled error while processing a callback query")
+                self._answer_callback(call, "⚠️ حدث خطأ، جرّب مرة أخرى.")
+
+    def handle_channel_post(self, message: Any) -> None:
+        """Capture new official-channel posts in order (ordered import).
+
+        Telegram only delivers channel_post updates when the bot is a
+        channel admin, and only for posts made after that. Each post is
+        filed into CHANNEL_SECTION preserving posting order (deduplicated
+        by channel message_id), silently — Fariss asked for no per-post
+        notification naming the content; he moves items into their
+        year/semester/subject with the move tool when he chooses.
+        """
+        with self._lock:
+            try:
+                self._handle_channel_post(message)
+            except Exception:
+                logger.exception("Unhandled error while processing a channel post")
+
+    def _handle_channel_post(self, message: Any) -> None:
+        chat = getattr(message, "chat", None)
+        username = str(getattr(chat, "username", "") or "")
+        if username.casefold() != CHANNEL_USERNAME.casefold():
+            return
+        message_id = int(getattr(message, "message_id", 0) or 0)
+        data = self.store.load()
+        self._file_channel_post(data, message, message_id)
+        self.store.save(data)
+        # Fariss (2026-12-21): file new channel content into its section
+        # silently — no admin notification naming the content.
+
+    def _file_channel_post(self, data: Dict[str, Any], message: Any, message_id: int) -> bool:
+        """File one official-channel post into CHANNEL_SECTION, in order.
+
+        Shared by the admin channel_post path and by posts Fariss
+        forwards to the bot (he has no channel-admin rights, 2026-12-21).
+        Returns True when the post was newly filed.
+        """
+        seen = data.setdefault("channel_seen", [])
+        if message_id and message_id in seen:
+            return False
+        name = bulk_item_name(message, message_id or 1)
+        item = extract_payload(message, name, PRIMARY_ADMIN_ID)
+        if item is None:
+            return False
+        item["channel_message_id"] = message_id
+        item["channel_url"] = f"{CHANNEL_URL}/{message_id}" if message_id else CHANNEL_URL
+        if CHANNEL_SECTION not in data["structure"]:
+            self.store.add_section(data, [], CHANNEL_SECTION)
+            node = self.store.get_node(data, [CHANNEL_SECTION])
+            if node is not None:
+                node["desc"] = CHANNEL_DESC
+        added, _skipped = self.store.add_batch(data, [CHANNEL_SECTION], [item])
+        if message_id:
+            seen.append(message_id)
+        if added:
+            # Buttons mirror the channel's posting order exactly, even
+            # if a post arrives out of sequence.
+            node = self.store.get_node(data, [CHANNEL_SECTION])
+            if node is not None:
+                node["items"].sort(
+                    key=lambda it: int(it.get("channel_message_id") or 0)
+                )
+                self.store.renumber_items(node)
+        return bool(added)
 
     def _handle_message(self, message: Any) -> None:
         data = self.store.load()
@@ -988,10 +2191,38 @@ class BotService:
             self._handle_pending(message, data, pending)
             return
 
+        # Forwarded content starts (or continues) an admin batch add.
+        if is_forwarded(message) and self._has_payload(message):
+            if is_admin:
+                origin = forwarded_channel_origin(message)
+                if origin and origin[0].casefold() == CHANNEL_USERNAME.casefold():
+                    # Official-channel post forwarded by Fariss (he has no
+                    # channel-admin rights): file it into the channel
+                    # section in posting order, exactly like the admin
+                    # channel_post path. Confirmation names no content.
+                    added = self._file_channel_post(data, message, origin[1])
+                    self.store.save(data)
+                    note = ("✅ اتحفظ في قسم القناة بترتيب نشره." if added
+                            else "ℹ️ المنشور ده محفوظ أصلًا في قسم القناة.")
+                    self._send(chat_id, note, self.keyboard(user_id, path, data))
+                    return
+                self._batch_add_message(message, data, path)
+            else:
+                self.store.save(data)
+                self._send(
+                    chat_id,
+                    "📥 إضافة المحتوى بالتوجيه للمشرفين فقط. لو عندك ملف مهم، أرسله لمشرف الدفعة.",
+                    self.keyboard(user_id, path, data),
+                )
+            return
+
         if text.startswith("/start"):
             self.store.set_path(data, chat_id, [])
             self.store.save(data)
-            self._send_home(chat_id, user_id, data, [], data["settings"]["start_msg"])
+            start_text = str(data["settings"]["start_msg"])
+            if CHANNEL_URL not in start_text:
+                start_text = f"{start_text}\n\n📢 قناة المحاضرات الرسمية: {CHANNEL_URL}"
+            self._send_home(chat_id, user_id, data, [], start_text)
             pinned = str(data["settings"].get("pinned") or "").strip()
             if pinned:
                 self._send(chat_id, f"📌 إعلان مثبت:\n{pinned}")
@@ -1053,14 +2284,39 @@ class BotService:
             self.store.save(data)
             self._send_history(chat_id, user_id, data)
             return
+        if text == BTN_CHANNEL or text.startswith("/channel"):
+            self.store.save(data)
+            self._send_channel_info(chat_id, user_id, data, path)
+            return
         if text == BTN_MAP or text.startswith("/map"):
             self.store.save(data)
             self._send_tree_map(chat_id, data, page=0)
             return
 
+        if text in {BTN_EDIT_MODE, BTN_EDIT_DONE}:
+            if not is_admin:
+                self.store.save(data)
+                self._send(chat_id, "⛔ وضع التحرير للمشرفين فقط.", self.keyboard(user_id, path, data))
+                return
+            turning_on = text == BTN_EDIT_MODE
+            self._set_edit_mode(data, chat_id, turning_on)
+            self.store.save(data)
+            if turning_on:
+                self._send_home(
+                    chat_id, user_id, data, path,
+                    "✏️ وضع التحرير اشتغل: تحت كل قائمة حتلقى لوحة تحرير — اضغط اسم أي زر "
+                    "عشان تظهر قائمته (تغيير اسم، نقل، نسخ، حذف، إضافة محتوى)، وحرّكه "
+                    "للترتيب بـ ⬆️⬇️ أو 🎯 نقل لموضع. تيليجرام ما بدعم سحب الأزرار "
+                    "بالإصبع، فالتحريك بالأزرار واللوحة بتتحدث مكانها طوالي.",
+                )
+            else:
+                self._send_home(chat_id, user_id, data, path, "✅ انتهى وضع التحرير.")
+            return
+
         if text in {
-            BTN_ADD_SECTION, BTN_ADD_CONTENT, BTN_BULK, BTN_STATS, BTN_BROADCAST,
-            BTN_SCHEDULE, BTN_DELETE, BTN_RENAME, BTN_MOVE, BTN_REORDER,
+            BTN_ADD_SECTION, BTN_ADD_CONTENT, BTN_BULK, BTN_BATCH, BTN_COMMENT,
+            BTN_STATS, BTN_BROADCAST,
+            BTN_SCHEDULE, BTN_DELETE, BTN_RENAME, BTN_MOVE, BTN_COPY, BTN_REORDER,
             BTN_DESC, BTN_EDIT_START, BTN_PIN, BTN_USERS, BTN_BAN, BTN_BACKUP,
             BTN_RESTORE, BTN_ADMINS, BTN_CHECK_TREE,
         }:
@@ -1083,8 +2339,10 @@ class BotService:
 
         item = self.store.find_item(node, text) if text else None
         if item is not None:
-            self.store.save(data)
-            self._send_item_card(chat_id, user_id, data, path, item)
+            # Fariss (2026-12-21): pressing the item button shows the
+            # content itself immediately — no intermediate card and no
+            # download button to press.
+            self._deliver_item(chat_id, user_id, data, path, item)
             return
 
         self.store.save(data)
@@ -1118,7 +2376,8 @@ class BotService:
                 return
             path, item = found
             self._answer_callback(call, "⬇️ جارٍ الإرسال...")
-            if self.send_content(chat_id, item):
+            markup = self._item_actions_markup(user_id, data, item)
+            if self.send_content(chat_id, item, markup=markup):
                 self.store.record_download(data, user_id, path, item)
                 self.store.save(data)
             return
@@ -1141,6 +2400,24 @@ class BotService:
             self.store.save(data)
             self._answer_callback(call, "⭐ أُضيف إلى المفضلة." if now_favorite else "أُزيل من المفضلة.")
             self._refresh_item_card(call, user_id, data, path, item)
+            return
+        if payload.startswith("ed:"):
+            self._handle_edit_callback(call, data, payload)
+            return
+        if payload.startswith("bt:"):
+            self._handle_batch_callback(call, data, payload)
+            return
+        if payload.startswith("cmt:"):
+            if not self.store.is_admin(data, user_id):
+                self._answer_callback(call, "⛔ التعليقات للمشرفين فقط.")
+                return
+            found = self.store.find_item_by_id(data, payload[4:])
+            if not found:
+                self._answer_callback(call, "⚠️ هذا المحتوى لم يعد موجودًا.")
+                return
+            path, item = found
+            self._answer_callback(call)
+            self._start_comment_edit(chat_id, user_id, data, path, item)
             return
         self._answer_callback(call, "⚠️ إجراء غير معروف.")
 
@@ -1183,7 +2460,14 @@ class BotService:
             return markup
         if mode == "reorder":
             markup.add(types.KeyboardButton(BTN_UP), types.KeyboardButton(BTN_DOWN))
+            markup.add(types.KeyboardButton(BTN_TO_POS))
             markup.add(types.KeyboardButton(BTN_DONE), types.KeyboardButton(BTN_CANCEL))
+            return markup
+        if mode == "reorder_select":
+            for name in entries or []:
+                markup.add(types.KeyboardButton(name))
+            markup.add(types.KeyboardButton(BTN_SORT_ALPHA))
+            markup.add(types.KeyboardButton(BTN_CANCEL), types.KeyboardButton(BTN_HOME))
             return markup
         if mode == "bulk":
             markup.add(types.KeyboardButton(BTN_DONE), types.KeyboardButton(BTN_CANCEL))
@@ -1196,8 +2480,10 @@ class BotService:
         if mode == "admin":
             markup.add(types.KeyboardButton(BTN_STATS), types.KeyboardButton(BTN_USERS))
             markup.add(types.KeyboardButton(BTN_ADD_SECTION), types.KeyboardButton(BTN_ADD_CONTENT))
-            markup.add(types.KeyboardButton(BTN_BULK), types.KeyboardButton(BTN_DELETE))
+            markup.add(types.KeyboardButton(BTN_BATCH), types.KeyboardButton(BTN_BULK))
+            markup.add(types.KeyboardButton(BTN_COMMENT), types.KeyboardButton(BTN_DELETE))
             markup.add(types.KeyboardButton(BTN_RENAME), types.KeyboardButton(BTN_MOVE))
+            markup.add(types.KeyboardButton(BTN_COPY), types.KeyboardButton(BTN_EDIT_MODE))
             markup.add(types.KeyboardButton(BTN_REORDER), types.KeyboardButton(BTN_DESC))
             markup.add(types.KeyboardButton(BTN_BROADCAST), types.KeyboardButton(BTN_SCHEDULE))
             markup.add(types.KeyboardButton(BTN_EDIT_START), types.KeyboardButton(BTN_PIN))
@@ -1209,6 +2495,12 @@ class BotService:
 
         node = self.store.get_node(data, path) or {"sub": {}, "items": []}
         entries_all = list(node.get("sub", {}).keys()) + [str(i["name"]) for i in node.get("items", [])]
+        if not path:
+            # Fariss (2026-12-21 «امسح الزر في محل القناة»): no channel
+            # button in the main menu — the channel indexes are
+            # arranged inside the years; the channel section is only
+            # the new-posts inbox, reached via BTN_CHANNEL (admin).
+            entries_all = [name for name in entries_all if name != CHANNEL_SECTION]
         page = self.store.get_page(data, self._chat_id_for_page(data, user_id))
         max_page = max(0, (len(entries_all) - 1) // PAGE_SIZE) if entries_all else 0
         page = min(page, max_page)
@@ -1231,10 +2523,15 @@ class BotService:
         markup.add(types.KeyboardButton(BTN_SEARCH), types.KeyboardButton(BTN_FAVORITES))
         markup.add(types.KeyboardButton(BTN_RECENT), types.KeyboardButton(BTN_TOP))
         markup.add(types.KeyboardButton(BTN_HISTORY), types.KeyboardButton(BTN_MAP))
+        markup.add(types.KeyboardButton(BTN_CHANNEL))
 
         if is_admin:
             markup.add(types.KeyboardButton(BTN_ADD_SECTION), types.KeyboardButton(BTN_ADD_CONTENT))
-            markup.add(types.KeyboardButton(BTN_ADMIN))
+            editing = bool(data.get("edit_mode", {}).get(str(self._chat_id_for_page(data, user_id))))
+            markup.add(
+                types.KeyboardButton(BTN_EDIT_DONE if editing else BTN_EDIT_MODE),
+                types.KeyboardButton(BTN_ADMIN),
+            )
         return markup
 
     def _chat_id_for_page(self, data: Dict[str, Any], user_id: int) -> int:
@@ -1242,7 +2539,25 @@ class BotService:
         return int(record.get("last_chat_id") or user_id)
 
     def _send(self, chat_id: int, text: str, markup: Any = None, **kwargs: Any) -> Any:
+        if self.send_queue is not None:
+            self.send_queue.submit(
+                lambda: self.bot.send_message(chat_id, text, reply_markup=markup, **kwargs),
+                priority=SendQueue.PRIORITY_INTERACTIVE,
+            )
+            return SimpleNamespaceShim(message_id=None, chat_id=chat_id)
         return self.bot.send_message(chat_id, text, reply_markup=markup, **kwargs)
+
+    def _edit(self, text: str, chat_id: int, message_id: int, markup: Any = None) -> None:
+        def do_edit() -> None:
+            self.bot.edit_message_text(text, chat_id=chat_id, message_id=message_id, reply_markup=markup)
+
+        if self.send_queue is not None:
+            self.send_queue.submit(do_edit, priority=SendQueue.PRIORITY_INTERACTIVE)
+            return
+        try:
+            do_edit()
+        except Exception:
+            logger.exception("Could not edit message %s", message_id)
 
     def _send_home(
         self,
@@ -1260,6 +2575,11 @@ class BotService:
             if desc:
                 lines.append(desc)
             folders = node.get("sub", {})
+            if not path:
+                # Main menu lists the years only; the channel section
+                # button was removed (Fariss, 2026-12-21).
+                folders = {name: child for name, child in folders.items()
+                           if name != CHANNEL_SECTION}
             items = node.get("items", [])
             if not folders and not items:
                 lines.append("\nلا يوجد محتوى هنا بعد.")
@@ -1273,53 +2593,424 @@ class BotService:
                         lines.append(f"• {name} ({child_sections} قسم فرعي، {child_items} محتوى)")
                 if items:
                     lines.append(f"\n📄 المحتويات هنا: {len(items)}")
+                    for position, item in enumerate(items[:15], start=1):
+                        marker = " 💬" if str(item.get("comment") or "").strip() else ""
+                        lines.append(f"{position}. {item.get('name')}{marker}")
+                    if len(items) > 15:
+                        lines.append(f"... و{len(items) - 15} عنصر آخر في الأزرار")
                 lines.append("\nاختر من الأزرار:")
             text = "\n".join(lines)
         self._send(chat_id, text, self.keyboard(user_id, path, data))
+        if self._edit_mode_on(data, chat_id) and self.store.is_admin(data, user_id):
+            self._send_edit_panel(chat_id, user_id, data, path)
 
-    def _item_card(self, user_id: int, data: Dict[str, Any], path: List[str], item: Dict[str, Any]) -> Tuple[str, Any]:
+    def _send_channel_info(self, chat_id: int, user_id: int, data: Dict[str, Any], path: List[str]) -> None:
+        """Channel button: channel card + the arranged main menu.
+
+        Fariss (2026-12-21 «رتب ازرار القائمة الرئيسية حسب الترتيب
+        وامسح الزر في محل القناة»): the channel's indexes (semesters
+        2 and 3) are arranged inside the years in the main menu, and
+        the separate channel section button is gone. Students get the
+        channel card and land on the main menu; the admin lands in
+        the channel inbox (newly captured posts awaiting filing).
+        """
+        channel = data["settings"].get("channel") or {}
+        url = str(channel.get("url") or CHANNEL_URL)
+        desc = str(channel.get("desc") or CHANNEL_DESC)
+        markup = types.InlineKeyboardMarkup(row_width=1)
+        markup.add(types.InlineKeyboardButton("📢 فتح قناة المحاضرات", url=url))
+        node = self.store.get_node(data, [CHANNEL_SECTION], create=True)
+        _sections, inbox_count = self.store.subtree_counts(node) if node else (0, 0)
+        text = (
+            f"📢 قناة المحاضرات الرسمية — {CHANNEL_TITLE}\n\n"
+            f"{desc}\n\n"
+            f"🔗 {url}\n"
+            "📚 محتوى القناة مرتب داخل المكتبة بنفس أسماء فهارس القناة وترتيبها: "
+            "السنة الأولى › السمستر الثاني، والسنة الثانية › السمستر الثالث 👇"
+        )
+        self._send(chat_id, text, markup)
+        if self.store.is_admin(data, user_id):
+            channel_path = self.store.set_path(data, chat_id, [CHANNEL_SECTION])
+            self.store.save(data)
+            self._send_home(
+                chat_id, user_id, data, channel_path,
+                f"📥 منشورات القناة الجديدة المحفوظة بالترتيب: {inbox_count}\n"
+                "انقل كل منشور لمكانه في السنة والسمستر والمادة بأداة النقل.")
+            return
+        root_path = self.store.set_path(data, chat_id, [])
+        self.store.save(data)
+        self._send_home(chat_id, user_id, data, root_path)
+
+    def _item_actions_markup(self, user_id: int, data: Dict[str, Any], item: Dict[str, Any]) -> Any:
+        """Optional actions attached to the delivered content itself.
+
+        There is deliberately no download button: the content is already
+        on screen (Fariss, 2026-12-21). Favorite/share (and the admin
+        comment button) ride on the content message.
+        """
         item_id = str(item.get("id"))
         favorites = data.get("users", {}).get(str(int(user_id)), {}).get("favorites", [])
         is_favorite = item_id in favorites
-        location = " › ".join(["🏠 الرئيسية"] + list(path))
-        lines = [
-            f"{TYPE_LABELS.get(str(item.get('type')), '📄')} {item.get('name')}",
-            f"📍 {location}",
-            f"⬇️ التحميلات: {int(item.get('downloads') or 0)}",
-        ]
-        if item.get("caption"):
-            lines.append(str(item["caption"]))
-        markup = types.InlineKeyboardMarkup(row_width=3)
+        markup = types.InlineKeyboardMarkup(row_width=2)
         markup.add(
-            types.InlineKeyboardButton("⬇️ تحميل", callback_data=f"dl:{item_id}"),
             types.InlineKeyboardButton("💔 إزالة من المفضلة" if is_favorite else "⭐ مفضلة", callback_data=f"fav:{item_id}"),
             types.InlineKeyboardButton("🔗 مشاركة", switch_inline_query=str(item.get("name") or "")),
         )
-        return "\n".join(lines), markup
+        if self.store.is_admin(data, user_id):
+            markup.add(
+                types.InlineKeyboardButton("💬 تعليق", callback_data=f"cmt:{item_id}"),
+                types.InlineKeyboardButton("✏️ تحرير", callback_data=f"ed:item:{item_id}"),
+            )
+        return markup
 
-    def _send_item_card(self, chat_id: int, user_id: int, data: Dict[str, Any], path: List[str], item: Dict[str, Any]) -> None:
-        text, markup = self._item_card(user_id, data, path, item)
-        self._send(chat_id, text, markup)
+    def _deliver_item(self, chat_id: int, user_id: int, data: Dict[str, Any], path: List[str], item: Dict[str, Any]) -> None:
+        """Send the content itself at once and count the delivery."""
+        markup = self._item_actions_markup(user_id, data, item)
+        if self.send_content(chat_id, item, markup=markup):
+            self.store.record_download(data, user_id, path, item)
+        self.store.save(data)
 
     def _refresh_item_card(self, call: Any, user_id: int, data: Dict[str, Any], path: List[str], item: Dict[str, Any]) -> None:
-        text, markup = self._item_card(user_id, data, path, item)
+        """Flip the favorite label on the delivered content message."""
+        markup = self._item_actions_markup(user_id, data, item)
+        edit_markup = getattr(self.bot, "edit_message_reply_markup", None)
+        if edit_markup is None:
+            return
         try:
-            self.bot.edit_message_text(
-                text,
+            edit_markup(
                 chat_id=int(call.message.chat.id),
                 message_id=int(call.message.message_id),
                 reply_markup=markup,
             )
         except Exception:
-            logger.exception("Could not refresh item card")
+            logger.exception("Could not refresh item actions markup")
+
+    # ---------- edit mode (press an entry -> its action menu) ----------
+
+    @staticmethod
+    def _edit_mode_on(data: Dict[str, Any], chat_id: int) -> bool:
+        return bool(data.get("edit_mode", {}).get(str(int(chat_id))))
+
+    def _set_edit_mode(self, data: Dict[str, Any], chat_id: int, on: bool) -> None:
+        data.setdefault("edit_mode", {})[str(int(chat_id))] = bool(on)
+
+    def _edit_entries(self, data: Dict[str, Any], path: List[str]) -> List[Tuple[str, str]]:
+        """(name, kind) rows the edit panel shows for this folder."""
+        node = self.store.get_node(data, path) or {"sub": {}, "items": []}
+        entries: List[Tuple[str, str]] = []
+        for name in node.get("sub", {}).keys():
+            if not path and name == CHANNEL_SECTION:
+                continue  # reached via the channel button, as in browse
+            entries.append((str(name), "قسم"))
+        for item in node.get("items", []):
+            entries.append((str(item.get("name")), "محتوى"))
+        return entries
+
+    def _edit_panel_text(self, data: Dict[str, Any], path: List[str]) -> str:
+        entries = self._edit_entries(data, path)
+        label = self._path_label(path)
+        lines = [
+            f"✏️ وضع التحرير — {label}",
+            "اضغط اسم أي زر عشان تظهر ليك قائمته: تغيير الاسم، نقل، نسخ، حذف، إضافة محتوى.",
+            "وللترتيب: ⬆️⬇️ جنب الاسم بيحرّكه خطوة، والقائمة فيها 🎯 نقل لموضع برقمه.",
+        ]
+        if not entries:
+            lines.append("\nلا توجد عناصر هنا بعد — أضف قسمًا أو محتوى من الأزرار تحت.")
+        else:
+            lines.append("")
+            for index, (name, kind) in enumerate(entries, start=1):
+                icon = "📁" if kind == "قسم" else "📄"
+                lines.append(f"{index}. {icon} {name}")
+        return "\n".join(lines)
+
+    def _edit_panel_markup(self, data: Dict[str, Any], path: List[str]) -> Any:
+        entries = self._edit_entries(data, path)
+        markup = types.InlineKeyboardMarkup(row_width=3)
+        for index, (name, kind) in enumerate(entries):
+            icon = "📁" if kind == "قسم" else "📄"
+            markup.row(
+                types.InlineKeyboardButton(f"{icon} {name}"[:60], callback_data=f"ed:open:{index}"),
+                types.InlineKeyboardButton("⬆️", callback_data=f"ed:up:{index}"),
+                types.InlineKeyboardButton("⬇️", callback_data=f"ed:dn:{index}"),
+            )
+        markup.row(
+            types.InlineKeyboardButton("➕ إضافة قسم", callback_data="ed:addsec"),
+            types.InlineKeyboardButton("📥 إضافة محتوى", callback_data="ed:addcon"),
+        )
+        markup.row(types.InlineKeyboardButton("✅ إنهاء التحرير", callback_data="ed:off"))
+        return markup
+
+    def _send_edit_panel(
+        self,
+        chat_id: int,
+        user_id: int,
+        data: Dict[str, Any],
+        path: List[str],
+        edit_message_id: Optional[int] = None,
+    ) -> None:
+        text = self._edit_panel_text(data, path)
+        markup = self._edit_panel_markup(data, path)
+        if edit_message_id is not None:
+            self._edit(text, chat_id, edit_message_id, markup)
+            return
+        self._send(chat_id, text, markup)
+
+    def _edit_entry_menu_text(
+        self, data: Dict[str, Any], path: List[str], name: str, kind: str
+    ) -> str:
+        position = self.store.entry_position(data, path, name)
+        spot = ""
+        if position is not None:
+            _kind, pos, total = position
+            group = "الأقسام" if kind == "قسم" else "المحتويات"
+            spot = f"\nموضعه {pos} من {total} بين {group} هنا."
+        icon = "📁" if kind == "قسم" else "📄"
+        extra = ""
+        if kind == "قسم":
+            node = self.store.get_node(data, path + [name]) or {}
+            sub_sections, sub_items = self.store.subtree_counts(node)
+            extra = f"\nداخله: {sub_sections} قسم فرعي و{sub_items} محتوى."
+        return (
+            f"✏️ تحرير {kind}: {icon} {name}\n"
+            f"المكان: {self._path_label(path)}{spot}{extra}\n\n"
+            "اختار الإجراء:"
+        )
+
+    def _edit_entry_menu_markup(self, index: int, kind: str) -> Any:
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        markup.row(
+            types.InlineKeyboardButton("✏️ تغيير الاسم", callback_data=f"ed:ren:{index}"),
+            types.InlineKeyboardButton("📦 نقل", callback_data=f"ed:mov:{index}"),
+        )
+        markup.row(
+            types.InlineKeyboardButton("📄 نسخ", callback_data=f"ed:cpy:{index}"),
+            types.InlineKeyboardButton("🗑️ حذف", callback_data=f"ed:del:{index}"),
+        )
+        if kind == "قسم":
+            markup.row(
+                types.InlineKeyboardButton("📥 إضافة محتوى داخله", callback_data=f"ed:add:{index}"),
+                types.InlineKeyboardButton("➕ قسم فرعي داخله", callback_data=f"ed:addsub:{index}"),
+            )
+            markup.row(types.InlineKeyboardButton("📂 فتح القسم", callback_data=f"ed:go:{index}"))
+        else:
+            markup.row(
+                types.InlineKeyboardButton("📥 إضافة محتوى هنا", callback_data=f"ed:add:{index}"),
+            )
+        markup.row(
+            types.InlineKeyboardButton("⬆️ رفع", callback_data=f"ed:up:{index}"),
+            types.InlineKeyboardButton("⬇️ خفض", callback_data=f"ed:dn:{index}"),
+            types.InlineKeyboardButton("🎯 نقل لموضع", callback_data=f"ed:pos:{index}"),
+        )
+        markup.row(types.InlineKeyboardButton("↩️ رجوع للقائمة", callback_data="ed:back"))
+        return markup
+
+    def _show_edit_entry_menu(
+        self,
+        chat_id: int,
+        user_id: int,
+        data: Dict[str, Any],
+        path: List[str],
+        index: int,
+        edit_message_id: Optional[int] = None,
+    ) -> bool:
+        entries = self._edit_entries(data, path)
+        if index < 0 or index >= len(entries):
+            return False
+        name, kind = entries[index]
+        text = self._edit_entry_menu_text(data, path, name, kind)
+        markup = self._edit_entry_menu_markup(index, kind)
+        if edit_message_id is not None:
+            self._edit(text, chat_id, edit_message_id, markup)
+        else:
+            self._send(chat_id, text, markup)
+        return True
+
+    def _handle_edit_callback(self, call: Any, data: Dict[str, Any], payload: str) -> None:
+        user_id = int(call.from_user.id)
+        chat_id = int(call.message.chat.id)
+        message_id = int(call.message.message_id)
+        if not self.store.is_admin(data, user_id):
+            self._answer_callback(call, "⛔ وضع التحرير للمشرفين فقط.")
+            return
+        path = self.store.get_path(data, chat_id)
+        parts = payload.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+
+        def resolve_index() -> Optional[int]:
+            try:
+                return int(parts[2])
+            except Exception:
+                return None
+
+        if action == "item":
+            found = self.store.find_item_by_id(data, parts[2] if len(parts) > 2 else "")
+            if not found:
+                self._answer_callback(call, "⚠️ هذا المحتوى لم يعد موجودًا.")
+                return
+            item_path, item = found
+            self._set_edit_mode(data, chat_id, True)
+            self.store.set_path(data, chat_id, item_path)
+            self.store.save(data)
+            self._answer_callback(call, "✏️ وضع التحرير")
+            entries = self._edit_entries(data, item_path)
+            index = next(
+                (i for i, (n, _k) in enumerate(entries) if n == str(item.get("name"))),
+                None,
+            )
+            if index is not None:
+                self._show_edit_entry_menu(chat_id, user_id, data, item_path, index)
+            return
+
+        if action == "off":
+            self._set_edit_mode(data, chat_id, False)
+            self.store.save(data)
+            self._answer_callback(call, "✅ انتهى وضع التحرير.")
+            self._edit("✅ انتهى وضع التحرير.", chat_id, message_id)
+            self._send_home(chat_id, user_id, data, path)
+            return
+
+        if action == "back":
+            self._answer_callback(call)
+            self._send_edit_panel(chat_id, user_id, data, path, edit_message_id=message_id)
+            return
+
+        if action in {"addsec", "addcon"}:
+            self._answer_callback(call)
+            if action == "addsec":
+                self._set_pending(data, chat_id, {"action": "add_section", "path": path, "from_edit": True})
+                prompt = "✏️ أرسل اسم القسم الجديد:"
+            else:
+                self._set_pending(data, chat_id, {"action": "add_content_name", "path": path, "from_edit": True})
+                prompt = "✏️ أرسل اسم المحتوى أولًا:"
+            self.store.save(data)
+            self._send(chat_id, prompt, self.keyboard(user_id, path, data, mode="cancel"))
+            return
+
+        index = resolve_index()
+        entries = self._edit_entries(data, path)
+        if index is None or index < 0 or index >= len(entries):
+            self._answer_callback(call, "⚠️ القائمة اتغيّرت — حدّثها من وضع التحرير.")
+            self._send_edit_panel(chat_id, user_id, data, path, edit_message_id=message_id)
+            return
+        name, kind = entries[index]
+
+        if action == "open":
+            self._answer_callback(call)
+            self._show_edit_entry_menu(chat_id, user_id, data, path, index, edit_message_id=message_id)
+            return
+        if action == "go" and kind == "قسم":
+            new_path = self.store.set_path(data, chat_id, path + [name])
+            self.store.save(data)
+            self._answer_callback(call)
+            self._send_home(chat_id, user_id, data, new_path)
+            return
+        if action in {"up", "dn"}:
+            before = self.store.entry_position(data, path, name)
+            spot = self.store.move_entry_by(data, path, name, -1 if action == "up" else 1)
+            self.store.save(data)
+            if before is not None and spot == before[1]:
+                self._answer_callback(call, "ده آخر موضع في الاتجاه ده.")
+            else:
+                self._answer_callback(call, f"✅ «{name}» بقى موضعه {spot}.")
+            self._send_edit_panel(chat_id, user_id, data, path, edit_message_id=message_id)
+            return
+        if action == "pos":
+            position = self.store.entry_position(data, path, name)
+            total = position[2] if position else 1
+            self._set_pending(
+                data, chat_id,
+                {"action": "edit_position", "path": path, "name": name, "from_edit": True},
+            )
+            self.store.save(data)
+            self._answer_callback(call)
+            self._send(
+                chat_id,
+                f"🎯 أرسل رقم الموضع الجديد لـ «{name}» (من 1 إلى {total}):",
+                self.keyboard(user_id, path, data, mode="cancel"),
+            )
+            return
+        if action == "ren":
+            self._set_pending(
+                data, chat_id,
+                {"action": "rename_name", "path": path, "name": name, "from_edit": True},
+            )
+            self.store.save(data)
+            self._answer_callback(call)
+            self._send(chat_id, f"✏️ أرسل الاسم الجديد لـ «{name}»:", self.keyboard(user_id, path, data, mode="cancel"))
+            return
+        if action in {"mov", "cpy"}:
+            pending_action = "move_dest" if action == "mov" else "copy_dest"
+            self._set_pending(
+                data, chat_id,
+                {"action": pending_action, "path": path, "name": name, "from_edit": True},
+            )
+            self.store.save(data)
+            self._answer_callback(call)
+            destinations = [self._path_label(p) for p in self.store.all_folder_paths(data)]
+            verb = "نقل" if action == "mov" else "نسخ"
+            icon = "📦" if action == "mov" else "📄"
+            self._send(
+                chat_id,
+                f"{icon} اختر وجهة {verb} «{name}»:",
+                self.keyboard(user_id, path, data, mode="dest", entries=destinations),
+            )
+            return
+        if action == "add":
+            target = path + [name] if kind == "قسم" else path
+            self._set_pending(
+                data, chat_id,
+                {"action": "add_content_name", "path": target, "from_edit": True, "return_path": path},
+            )
+            self.store.save(data)
+            self._answer_callback(call)
+            where = f"داخل «{name}»" if kind == "قسم" else "هنا"
+            self._send(chat_id, f"✏️ أرسل اسم المحتوى الجديد {where} أولًا:", self.keyboard(user_id, path, data, mode="cancel"))
+            return
+        if action == "addsub" and kind == "قسم":
+            self._set_pending(
+                data, chat_id,
+                {"action": "add_section", "path": path + [name], "from_edit": True, "return_path": path},
+            )
+            self.store.save(data)
+            self._answer_callback(call)
+            self._send(chat_id, f"✏️ أرسل اسم القسم الفرعي الجديد داخل «{name}»:", self.keyboard(user_id, path, data, mode="cancel"))
+            return
+        if action == "del":
+            warning = f"⚠️ هل أنت متأكد من حذف «{name}»؟"
+            if kind == "قسم":
+                node = self.store.get_node(data, path + [name]) or {}
+                sub_sections, sub_items = self.store.subtree_counts(node)
+                warning += f"\nهذا قسم سيُحذف بكل شجرته الفرعية: {sub_sections} قسم فرعي و{sub_items} محتوى."
+            markup = types.InlineKeyboardMarkup(row_width=2)
+            markup.row(
+                types.InlineKeyboardButton("✅ تأكيد الحذف", callback_data=f"ed:delok:{index}"),
+                types.InlineKeyboardButton("↩️ إلغاء", callback_data=f"ed:open:{index}"),
+            )
+            self._answer_callback(call)
+            self._edit(warning, chat_id, message_id, markup)
+            return
+        if action == "delok":
+            try:
+                deleted_kind, deleted_name = self.store.delete_entry(data, path, name)
+            except ValueError as exc:
+                self.store.save(data)
+                self._answer_callback(call, f"⚠️ {exc}")
+                self._send_edit_panel(chat_id, user_id, data, path, edit_message_id=message_id)
+                return
+            self.store.save(data)
+            self._answer_callback(call, f"✅ تم حذف ال{deleted_kind} «{deleted_name}».")
+            self._send_edit_panel(chat_id, user_id, data, path, edit_message_id=message_id)
+            return
+        self._answer_callback(call, "⚠️ إجراء غير معروف.")
 
     def _items_inline_markup(self, entries: List[Tuple[List[str], Dict[str, Any]]]) -> Any:
+        # Button names match item names exactly (Fariss, 2026-12-21): no
+        # path suffix and no truncation — the list text above the buttons
+        # already carries each item's full path.
         markup = types.InlineKeyboardMarkup(row_width=1)
         for path, item in entries:
             label = str(item.get("name") or "محتوى")
-            if path:
-                label += " — " + " › ".join(path[-2:])
-            markup.add(types.InlineKeyboardButton(label[:60], callback_data=f"dl:{item.get('id')}"))
+            markup.add(types.InlineKeyboardButton(label, callback_data=f"dl:{item.get('id')}"))
         return markup
 
     def _send_item_list(self, chat_id: int, data: Dict[str, Any], entries: List[Tuple[List[str], Dict[str, Any]]], title: str) -> None:
@@ -1359,11 +3050,8 @@ class BotService:
                 buttons.append(types.InlineKeyboardButton("⏭️ التالي", callback_data=f"map:{page + 1}"))
             markup.add(*buttons)
         if edit_message_id is not None:
-            try:
-                self.bot.edit_message_text(text, chat_id=chat_id, message_id=edit_message_id, reply_markup=markup)
-                return
-            except Exception:
-                logger.exception("Could not edit tree map message")
+            self._edit(text, chat_id, edit_message_id, markup)
+            return
         self._send(chat_id, text, markup)
 
     def _send_favorites(self, chat_id: int, user_id: int, data: Dict[str, Any]) -> None:
@@ -1400,18 +3088,19 @@ class BotService:
             lines.append(f"{idx}. {item.get('name')}\n   📍 {full_path}")
         self._send(chat_id, "\n".join(lines), self._items_inline_markup(results))
 
-    def send_content(self, chat_id: int, item: Dict[str, Any]) -> bool:
+    def send_content(self, chat_id: int, item: Dict[str, Any], markup: Any = None) -> bool:
         item_type = str(item.get("type") or "text")
         name = str(item.get("name") or "محتوى")
         caption = str(item.get("caption") or "").strip()
-        full_caption = f"📄 {name}" + (f"\n{caption}" if caption else "")
+        comment = str(item.get("comment") or "").strip()
+        full_caption = f"📄 {name}" + (f"\n{caption}" if caption else "") + (f"\n💬 {comment}" if comment else "")
 
         def deliver() -> None:
             if item_type == "link":
-                self._send(chat_id, f"🔗 {name}\n{item.get('url', '')}")
+                self._send(chat_id, f"🔗 {name}\n{item.get('url', '')}" + (f"\n💬 {comment}" if comment else ""), markup)
                 return
             if item_type == "text":
-                self._send(chat_id, f"📄 {name}\n\n{item.get('text', '')}")
+                self._send(chat_id, f"📄 {name}\n\n{item.get('text', '')}" + (f"\n\n💬 {comment}" if comment else ""), markup)
                 return
             file_id = item.get("file_id")
             if not file_id:
@@ -1420,9 +3109,9 @@ class BotService:
             if method is None:
                 raise ValueError(f"unsupported type {item_type}")
             if item_type == "sticker":
-                method(chat_id, file_id)
+                method(chat_id, file_id, reply_markup=markup)
             else:
-                method(chat_id, file_id, caption=full_caption[:1024])
+                method(chat_id, file_id, caption=full_caption[:1024], reply_markup=markup)
 
         try:
             self._call_with_retry(deliver)
@@ -1457,17 +3146,22 @@ class BotService:
         text = (
             "ℹ️ طريقة الاستخدام:\n"
             "• اختر السنة ثم السمستر ثم المادة ثم المحاضرة/الشيت.\n"
-            "• اضغط اسم المحتوى ثم ⬇️ تحميل لاستلامه.\n"
+            "• اضغط اسم المحتوى وسيظهر لك مباشرة.\n"
             "• 🔍 بحث للوصول السريع، ⭐ المفضلة لحفظ المهم، 🔥 الأكثر تحميلًا لما يطلبه زملاؤك.\n"
             "• 🌳 خريطة المكتبة تعرض الشجرة كاملة: سنة › سمستر › مادة › محاضرات/شيتات/امتحانات/تسجيلات.\n"
             "• يمكنك البحث والمشاركة من أي محادثة بكتابة @Med_23_24_Sennar_bot ثم كلمة البحث.\n"
+            f"• 📢 قناة المحاضرات الرسمية: {CHANNEL_URL} — ومنشوراتها الجديدة تتحفظ في المكتبة بالترتيب.\n"
             "• ⬅️ رجوع للعودة خطوة، و🏠 الرئيسية للبداية."
         )
         if is_admin:
             text += (
                 "\n\n👑 للمشرف:\n"
                 "• ➕ إضافة قسم و📥 إضافة محتوى داخل المسار الحالي، و📥 إضافة جماعية لعدة ملفات دفعة واحدة.\n"
-                "• ✏️ إعادة تسمية، 📦 نقل، ↕️ ترتيب، 📝 وصف القسم، 🗑️ حذف مع تأكيد.\n"
+                "• 📥 إضافة بالتوجيه: أعد توجيه أي رسائل (مجموعة كاملة دفعة واحدة) وسيجمعها البوت ثم تختار القسم وتؤكد — المكررات تُتخطى تلقائيًا.\n"
+                "• 📢 منشورات قناة المحاضرات: وجّه أي منشور من القناة الرسمية للبوت وسيتحفظ تلقائيًا في قسم القناة بترتيب نشره — بدون حاجة لصلاحية مشرف في القناة.\n"
+                "• 💬 تعليق على عنصر يظهر للطلاب تحت عنوانه (أو زر 💬 تعليق في بطاقة العنصر).\n"
+                "• ✏️ وضع التحرير: اضغط اسم أي زر لتظهر قائمته (تغيير اسم، نقل، نسخ، حذف، إضافة محتوى) وحرّكه للترتيب بـ ⬆️⬇️ أو 🎯 نقل لموضع — وزر ✏️ تحرير في بطاقة أي محتوى يفتح قائمته مباشرة.\n"
+                "• ✏️ إعادة تسمية، 📦 نقل، 📄 نسخ، ↕️ ترتيب (رفع/خفض، 🎯 نقل إلى موضع، 🔤 أبجدي)، 📝 وصف القسم، 🗑️ حذف مع تأكيد.\n"
                 "• 📢 إذاعة و🕐 إذاعة مجدولة، 📌 إعلان مثبت، 👥 الطلاب والحظر، 💾 نسخة احتياطية واستعادة."
             )
         return text
@@ -1489,6 +3183,327 @@ class BotService:
 
     def _clear_pending(self, data: Dict[str, Any], chat_id: int) -> None:
         data.setdefault("pending", {}).pop(str(chat_id), None)
+        timer = self._batch_timers.pop(int(chat_id), None)
+        if timer is not None:
+            timer.cancel()
+
+    # ---------- batch add by forwarding ----------
+    @staticmethod
+    def _has_payload(message: Any) -> bool:
+        if any(getattr(message, attr, None) for attr, _t in MEDIA_FIELDS):
+            return True
+        return bool(message_text(message))
+
+    def _batch_item(self, message: Any, index: int, user_id: int) -> Optional[Dict[str, Any]]:
+        caption = message_caption(message)
+        name: Optional[str] = None
+        if caption:
+            try:
+                name = clean_name(caption.splitlines()[0][:80])
+            except ValueError:
+                name = None
+        if not name:
+            try:
+                name = bulk_item_name(message, index)
+            except ValueError:
+                name = f"ملف {index}"
+        item = extract_payload(message, name, user_id)
+        if item is None:
+            return None
+        item["_msg_id"] = int(getattr(message, "message_id", 0) or 0)
+        return item
+
+    def _batch_add_message(self, message: Any, data: Dict[str, Any], path: List[str]) -> None:
+        chat_id = int(message.chat.id)
+        pending = data.get("pending", {}).get(str(chat_id))
+        if not pending or pending.get("action") != "batch_collect":
+            pending = {
+                "action": "batch_collect",
+                "path": list(path),
+                "target": list(path),
+                "items": [],
+                "comment": "",
+            }
+            self._set_pending(data, chat_id, pending)
+            self._batch_append(message, data, pending, first=True)
+            return
+        self._batch_append(message, data, pending)
+
+    def _batch_append(
+        self, message: Any, data: Dict[str, Any], pending: Dict[str, Any], first: bool = False
+    ) -> None:
+        chat_id = int(message.chat.id)
+        user_id = int(message.from_user.id)
+        items = pending.setdefault("items", [])
+        item = self._batch_item(message, len(items) + 1, user_id)
+        if item is None:
+            self.store.save(data)
+            self._send(chat_id, "⚠️ لم أتعرف على هذه الرسالة، تخطيتها. تابع التوجيه أو اضغط ✅ إنهاء.", self.keyboard(user_id, self.store.valid_path(data, pending.get("path", [])), data, mode="bulk"))
+            return
+        items.append(item)
+        self._set_pending(data, chat_id, pending)
+        self.store.save(data)
+        if first:
+            markup = types.InlineKeyboardMarkup(row_width=2)
+            markup.add(
+                types.InlineKeyboardButton("📂 اختيار القسم الآن", callback_data="bt:pick"),
+                types.InlineKeyboardButton("❌ إلغاء الدفعة", callback_data="bt:cancel"),
+            )
+            self._send(
+                chat_id,
+                "📥 بدأت تجميع دفعة بالتوجيه (عنصر 1). أرسل المزيد — مجموعة كاملة دفعة واحدة مقبولة — "
+                "وبعد 3 ثوانٍ من التوقف سأطلب اختيار القسم، أو اضغط «اختيار القسم الآن».",
+                markup,
+            )
+        self._batch_schedule_prompt(chat_id)
+
+    def _batch_schedule_prompt(self, chat_id: int) -> None:
+        if self.batch_debounce is None:
+            return
+        old = self._batch_timers.pop(int(chat_id), None)
+        if old is not None:
+            old.cancel()
+
+        def fire() -> None:
+            with self._lock:
+                self._batch_timers.pop(int(chat_id), None)
+                data = self.store.load()
+                pending = data.get("pending", {}).get(str(chat_id))
+                if pending and pending.get("action") == "batch_collect" and pending.get("items"):
+                    self._batch_prompt_target(int(chat_id), data)
+
+        timer = threading.Timer(max(0.0, float(self.batch_debounce)), fire)
+        timer.daemon = True
+        self._batch_timers[int(chat_id)] = timer
+        timer.start()
+
+    def _batch_prompt_target(self, chat_id: int, data: Dict[str, Any]) -> None:
+        pending = data.get("pending", {}).get(str(chat_id))
+        if not pending or not pending.get("items"):
+            return
+        timer = self._batch_timers.pop(int(chat_id), None)
+        if timer is not None:
+            timer.cancel()
+        pending["action"] = "batch_target"
+        pending["target"] = self.store.valid_path(data, pending.get("target", pending.get("path", [])))
+        pending["page"] = 0
+        self._set_pending(data, chat_id, pending)
+        self.store.save(data)
+        self._send_batch_picker(chat_id, data, pending)
+
+    def _batch_picker_text(self, data: Dict[str, Any], pending: Dict[str, Any]) -> str:
+        target = self.store.valid_path(data, pending.get("target", []))
+        breadcrumb = " › ".join(["🏠 الرئيسية"] + list(target))
+        count = len(pending.get("items", []))
+        return (
+            f"📥 دفعة من {count} عنصر بانتظار الإضافة.\n"
+            f"📍 القسم الحالي: {breadcrumb}\n\n"
+            "تنقّل بالأزرار حتى تصل للقسم المطلوب ثم اضغط «✅ الإضافة هنا»، أو أنشئ قسمًا جديدًا:"
+        )
+
+    def _batch_picker_markup(self, data: Dict[str, Any], pending: Dict[str, Any]) -> Any:
+        target = self.store.valid_path(data, pending.get("target", []))
+        node = self.store.get_node(data, target) or {"sub": {}, "items": []}
+        subs = list(node.get("sub", {}).keys())
+        page = int(pending.get("page") or 0)
+        max_page = max(0, (len(subs) - 1) // PAGE_SIZE) if subs else 0
+        page = min(page, max_page)
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        start = page * PAGE_SIZE
+        for offset, name in enumerate(subs[start:start + PAGE_SIZE]):
+            markup.add(types.InlineKeyboardButton(f"📁 {name}"[:60], callback_data=f"bt:nav:{start + offset}"))
+        nav: List[Any] = []
+        if target:
+            nav.append(types.InlineKeyboardButton("⬅️ للأعلى", callback_data="bt:up"))
+        if page > 0:
+            nav.append(types.InlineKeyboardButton("⏮️ السابق", callback_data=f"bt:page:{page - 1}"))
+        if page < max_page:
+            nav.append(types.InlineKeyboardButton("⏭️ التالي", callback_data=f"bt:page:{page + 1}"))
+        if nav:
+            markup.add(*nav)
+        markup.add(
+            types.InlineKeyboardButton("✅ الإضافة هنا", callback_data="bt:here"),
+            types.InlineKeyboardButton("➕ قسم جديد", callback_data="bt:new"),
+        )
+        markup.add(types.InlineKeyboardButton("❌ إلغاء الدفعة", callback_data="bt:cancel"))
+        return markup
+
+    def _send_batch_picker(
+        self, chat_id: int, data: Dict[str, Any], pending: Dict[str, Any], edit_message_id: Optional[int] = None
+    ) -> None:
+        text = self._batch_picker_text(data, pending)
+        markup = self._batch_picker_markup(data, pending)
+        if edit_message_id is not None:
+            self._edit(text, chat_id, edit_message_id, markup)
+            return
+        self._send(chat_id, text, markup)
+
+    def _batch_sorted_items(self, pending: Dict[str, Any]) -> List[Dict[str, Any]]:
+        items = [dict(it) for it in pending.get("items", [])]
+        items.sort(key=lambda it: int(it.get("_msg_id") or 0))
+        comment = str(pending.get("comment") or "").strip()
+        for item in items:
+            item.pop("_msg_id", None)
+            if comment:
+                item["comment"] = comment[:COMMENT_MAX_CHARS]
+        return items
+
+    def _batch_confirm_prompt(self, chat_id: int, data: Dict[str, Any], pending: Dict[str, Any]) -> None:
+        target = self.store.valid_path(data, pending.get("target", []))
+        items = self._batch_sorted_items(pending)
+        to_add, skipped = self.store.preview_batch(data, target, items)
+        breadcrumb = " › ".join(["🏠 الرئيسية"] + list(target))
+        lines = [f"أضيف {len(to_add)} عنصرًا إلى «{breadcrumb}»؟"]
+        for item in to_add[:10]:
+            lines.append(f"• {item.get('name')}")
+        if len(to_add) > 10:
+            lines.append(f"... و{len(to_add) - 10} عنصر آخر")
+        if skipped:
+            lines.append(f"\n♻️ مكررات ستُتخطى ({len(skipped)}): " + "، ".join(skipped[:5]))
+        comment = str(pending.get("comment") or "").strip()
+        if comment:
+            lines.append(f"\n💬 تعليق موحد: {comment}")
+        pending["action"] = "batch_confirm"
+        self._set_pending(data, chat_id, pending)
+        self.store.save(data)
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        markup.add(
+            types.InlineKeyboardButton("✅ تأكيد", callback_data="bt:confirm"),
+            types.InlineKeyboardButton("❌ إلغاء", callback_data="bt:cancel"),
+        )
+        self._send(chat_id, "\n".join(lines), markup)
+
+    def _handle_batch_callback(self, call: Any, data: Dict[str, Any], payload: str) -> None:
+        user_id = int(call.from_user.id)
+        chat_id = int(call.message.chat.id)
+        message_id = int(call.message.message_id)
+        if not self.store.is_admin(data, user_id):
+            self._answer_callback(call, "⛔ الإضافة بالتوجيه للمشرفين فقط.")
+            return
+        pending = data.get("pending", {}).get(str(chat_id))
+        if not pending or not str(pending.get("action", "")).startswith("batch"):
+            self._answer_callback(call, "⚠️ لا توجد دفعة نشطة.")
+            return
+        action = payload[3:]
+        if action == "cancel":
+            self._clear_pending(data, chat_id)
+            self.store.save(data)
+            self._answer_callback(call, "❌ أُلغيت الدفعة.")
+            self._send_home(chat_id, user_id, data, self.store.valid_path(data, pending.get("path", [])), "❌ أُلغيت الدفعة، لم يُضف شيء.")
+            return
+        if action == "pick":
+            self._answer_callback(call)
+            self._batch_prompt_target(chat_id, data)
+            return
+        target = self.store.valid_path(data, pending.get("target", []))
+        if action.startswith("nav:"):
+            try:
+                index = int(action[4:])
+            except Exception:
+                index = -1
+            node = self.store.get_node(data, target) or {"sub": {}}
+            subs = list(node.get("sub", {}).keys())
+            if 0 <= index < len(subs):
+                pending["target"] = target + [subs[index]]
+                pending["page"] = 0
+                pending["action"] = "batch_target"
+                self._set_pending(data, chat_id, pending)
+                self.store.save(data)
+            self._answer_callback(call)
+            self._send_batch_picker(chat_id, data, pending, edit_message_id=message_id)
+            return
+        if action == "up":
+            pending["target"] = target[:-1]
+            pending["page"] = 0
+            pending["action"] = "batch_target"
+            self._set_pending(data, chat_id, pending)
+            self.store.save(data)
+            self._answer_callback(call)
+            self._send_batch_picker(chat_id, data, pending, edit_message_id=message_id)
+            return
+        if action.startswith("page:"):
+            try:
+                pending["page"] = max(0, int(action[5:]))
+            except Exception:
+                pending["page"] = 0
+            self._set_pending(data, chat_id, pending)
+            self.store.save(data)
+            self._answer_callback(call)
+            self._send_batch_picker(chat_id, data, pending, edit_message_id=message_id)
+            return
+        if action == "new":
+            pending["action"] = "batch_new_section"
+            self._set_pending(data, chat_id, pending)
+            self.store.save(data)
+            self._answer_callback(call)
+            breadcrumb = " › ".join(["🏠 الرئيسية"] + list(target))
+            self._send(
+                chat_id,
+                f"➕ أرسل اسم القسم الجديد داخل «{breadcrumb}»:",
+                self.keyboard(user_id, self.store.valid_path(data, pending.get("path", [])), data, mode="cancel"),
+            )
+            return
+        if action == "here":
+            if not target:
+                self._answer_callback(call, "⚠️ اختر قسمًا أولًا — الجذر لا يحمل عناصر.")
+                return
+            self._answer_callback(call)
+            markup = types.InlineKeyboardMarkup(row_width=2)
+            markup.add(
+                types.InlineKeyboardButton("💬 تعليق موحد", callback_data="bt:comment"),
+                types.InlineKeyboardButton("⏭️ بدون تعليق", callback_data="bt:skip"),
+            )
+            markup.add(types.InlineKeyboardButton("❌ إلغاء", callback_data="bt:cancel"))
+            self._send(chat_id, "💬 هل تريد تعليقًا موحدًا يظهر تحت كل عناصر الدفعة؟", markup)
+            return
+        if action == "comment":
+            pending["action"] = "batch_comment_text"
+            self._set_pending(data, chat_id, pending)
+            self.store.save(data)
+            self._answer_callback(call)
+            self._send(
+                chat_id,
+                "💬 أرسل نص التعليق الموحد (أو «-» للإلغاء):",
+                self.keyboard(user_id, self.store.valid_path(data, pending.get("path", [])), data, mode="cancel"),
+            )
+            return
+        if action == "skip":
+            pending["comment"] = ""
+            self._set_pending(data, chat_id, pending)
+            self.store.save(data)
+            self._answer_callback(call)
+            self._batch_confirm_prompt(chat_id, data, pending)
+            return
+        if action == "confirm":
+            items = self._batch_sorted_items(pending)
+            added, skipped = self.store.add_batch(data, target, items)
+            self._clear_pending(data, chat_id)
+            self.store.set_path(data, chat_id, target)
+            self.store.save(data)
+            self._answer_callback(call, "✅ تمت الإضافة.")
+            breadcrumb = " › ".join(["🏠 الرئيسية"] + list(target))
+            report = f"✅ أُضيف {len(added)} عنصرًا إلى «{breadcrumb}»."
+            if skipped:
+                report += f"\n♻️ تُخطيت {len(skipped)} مكررة: " + "، ".join(skipped[:10])
+            self._send_home(chat_id, user_id, data, target, report)
+            return
+        self._answer_callback(call, "⚠️ إجراء غير معروف.")
+
+    def _start_comment_edit(
+        self, chat_id: int, user_id: int, data: Dict[str, Any], path: List[str], item: Dict[str, Any]
+    ) -> None:
+        self._set_pending(
+            data, chat_id,
+            {"action": "comment_set", "path": list(path), "item_id": str(item.get("id"))},
+        )
+        self.store.save(data)
+        current = str(item.get("comment") or "").strip()
+        self._send(
+            chat_id,
+            f"💬 تعليق «{item.get('name')}»\nالحالي: {current or '(لا يوجد)'}\n\n"
+            "أرسل التعليق الجديد (يظهر للطلاب تحت العنوان)، أو «-» لحذفه:",
+            self.keyboard(user_id, path, data, mode="cancel"),
+        )
 
     def _handle_admin_button(self, message: Any, data: Dict[str, Any], text: str, path: List[str]) -> None:
         chat_id = int(message.chat.id)
@@ -1553,20 +3568,44 @@ class BotService:
                 self.keyboard(user_id, path, data, mode="cancel"),
             )
             return
-        if text in {BTN_DELETE, BTN_RENAME, BTN_MOVE}:
+        if text in {BTN_DELETE, BTN_RENAME, BTN_MOVE, BTN_COPY}:
             if not entries:
                 self.store.save(data)
                 self._send(chat_id, "لا توجد عناصر في هذا المسار.", self.keyboard(user_id, path, data, mode="admin"))
                 return
-            action = {BTN_DELETE: "delete_select", BTN_RENAME: "rename_select", BTN_MOVE: "move_select"}[text]
+            action = {BTN_DELETE: "delete_select", BTN_RENAME: "rename_select", BTN_MOVE: "move_select", BTN_COPY: "copy_select"}[text]
             prompt = {
                 "delete_select": "🗑️ اختر العنصر المراد حذفه:",
                 "rename_select": "✏️ اختر العنصر المراد إعادة تسميته:",
                 "move_select": "📦 اختر العنصر المراد نقله:",
+                "copy_select": "📄 اختر العنصر المراد نسخه:",
             }[action]
             self._set_pending(data, chat_id, {"action": action, "path": path})
             self.store.save(data)
             self._send(chat_id, prompt, self.keyboard(user_id, path, data, mode="select", entries=entries))
+            return
+        if text == BTN_BATCH:
+            self._set_pending(
+                data, chat_id,
+                {"action": "batch_collect", "path": path, "target": list(path), "items": [], "comment": ""},
+            )
+            self.store.save(data)
+            self._send(
+                chat_id,
+                "📥 وضع الإضافة بالتوجيه: أعد توجيه الرسائل (ملفات/صور/فيديوهات/نصوص) إلى هنا — دفعة واحدة أو تباعًا، "
+                "وسأجمعها كلها ثم أطلب منك اختيار القسم. اضغط ❌ إلغاء للإيقاف.",
+                self.keyboard(user_id, path, data, mode="cancel"),
+            )
+            return
+        if text == BTN_COMMENT:
+            items = [str(i["name"]) for i in node.get("items", [])]
+            if not items:
+                self.store.save(data)
+                self._send(chat_id, "لا توجد عناصر في هذا القسم للتعليق عليها.", self.keyboard(user_id, path, data, mode="admin"))
+                return
+            self._set_pending(data, chat_id, {"action": "comment_select", "path": path})
+            self.store.save(data)
+            self._send(chat_id, "💬 اختر العنصر المراد التعليق عليه:", self.keyboard(user_id, path, data, mode="select", entries=items))
             return
         if text == BTN_REORDER:
             items = [str(i["name"]) for i in node.get("items", [])]
@@ -1576,7 +3615,12 @@ class BotService:
                 return
             self._set_pending(data, chat_id, {"action": "reorder_select", "path": path})
             self.store.save(data)
-            self._send(chat_id, "↕️ اختر المحتوى المراد تحريكه:", self.keyboard(user_id, path, data, mode="select", entries=items))
+            self._send(
+                chat_id,
+                "↕️ اختر المحتوى المراد تحريكه، أو اضغط 🔤 ترتيب أبجدي لترتيب الكل:\n"
+                + "\n".join(f"{i}. {name}" for i, name in enumerate(items, start=1)),
+                self.keyboard(user_id, path, data, mode="reorder_select", entries=items),
+            )
             return
         if text == BTN_DESC:
             self._set_pending(data, chat_id, {"action": "set_desc", "path": path})
@@ -1645,6 +3689,95 @@ class BotService:
             self._send(chat_id, "⛔ انتهت صلاحية هذا الإجراء.", self.keyboard(user_id, path, data))
             return
 
+        if action == "batch_collect":
+            if text == BTN_DONE:
+                self._batch_prompt_target(chat_id, data)
+                return
+            if self._has_payload(message):
+                self._batch_append(message, data, pending)
+                return
+            self.store.save(data)
+            self._send(
+                chat_id,
+                "📥 أنا في وضع التجميع: أعد توجيه الرسائل، أو اضغط ✅ إنهاء لاختيار القسم.",
+                self.keyboard(user_id, path, data, mode="bulk"),
+            )
+            return
+
+        if action == "batch_new_section":
+            target = self.store.valid_path(data, pending.get("target", []))
+            try:
+                name = clean_name(text)
+                self.store.add_section(data, target, name)
+            except ValueError as exc:
+                self.store.save(data)
+                self._send(chat_id, f"⚠️ {exc}\nأرسل اسمًا آخر أو اضغط إلغاء.", self.keyboard(user_id, path, data, mode="cancel"))
+                return
+            pending["action"] = "batch_target"
+            pending["target"] = target + [name]
+            pending["page"] = 0
+            self._set_pending(data, chat_id, pending)
+            self.store.save(data)
+            self._send_batch_picker(chat_id, data, pending)
+            return
+
+        if action == "batch_comment_text":
+            pending["comment"] = "" if text == "-" else text[:COMMENT_MAX_CHARS]
+            self._set_pending(data, chat_id, pending)
+            self.store.save(data)
+            self._batch_confirm_prompt(chat_id, data, pending)
+            return
+
+        if action == "comment_select":
+            node = self.store.get_node(data, path) or {"items": []}
+            item = self.store.find_item(node, text)
+            if item is None:
+                items = [str(i["name"]) for i in node.get("items", [])]
+                self.store.save(data)
+                self._send(chat_id, "اختر عنصرًا من الأزرار.", self.keyboard(user_id, path, data, mode="select", entries=items))
+                return
+            self._start_comment_edit(chat_id, user_id, data, path, item)
+            return
+
+        if action == "comment_set":
+            item = self.store.set_item_comment(
+                data, path, str(pending.get("item_id") or ""), "" if text == "-" else text
+            )
+            self._clear_pending(data, chat_id)
+            self.store.set_path(data, chat_id, path)
+            self.store.save(data)
+            if item is None:
+                self._send_home(chat_id, user_id, data, path, "⚠️ لم يعد العنصر موجودًا.")
+            elif str(item.get("comment") or "").strip():
+                self._send_home(chat_id, user_id, data, path, f"✅ حُفظ التعليق على «{item.get('name')}».")
+            else:
+                self._send_home(chat_id, user_id, data, path, f"✅ حُذف تعليق «{item.get('name')}».")
+            return
+
+        if action == "reorder_position":
+            node = self.store.get_node(data, path) or {"items": []}
+            total = len(node.get("items", []))
+            try:
+                position = int(text)
+                if not 1 <= position <= total:
+                    raise ValueError
+            except Exception:
+                self.store.save(data)
+                self._send(
+                    chat_id,
+                    f"⚠️ أرسل رقم موضع بين 1 و{total}.",
+                    self.keyboard(user_id, path, data, mode="cancel"),
+                )
+                return
+            self.store.move_item_to_position(data, path, str(pending.get("item_id") or ""), position)
+            self._set_pending(
+                data, chat_id,
+                {"action": "reorder_move", "path": path, "item_id": str(pending.get("item_id") or "")},
+            )
+            self.store.save(data)
+            self._send(chat_id, self._order_text(data, path, str(pending.get("item_id"))), self.keyboard(user_id, path, data, mode="reorder"))
+            return
+
         if action == "add_section":
             try:
                 name = clean_name(text)
@@ -1654,9 +3787,10 @@ class BotService:
                 self._send(chat_id, f"⚠️ {exc}\nأرسل اسمًا آخر أو اضغط إلغاء.", self.keyboard(user_id, path, data, mode="cancel"))
                 return
             self._clear_pending(data, chat_id)
-            self.store.set_path(data, chat_id, path)
+            return_path = self.store.valid_path(data, pending.get("return_path", path))
+            self.store.set_path(data, chat_id, return_path)
             self.store.save(data)
-            self._send_home(chat_id, user_id, data, path, f"✅ تمت إضافة القسم «{name}».")
+            self._send_home(chat_id, user_id, data, return_path, f"✅ تمت إضافة القسم «{name}».")
             return
 
         if action == "add_content_name":
@@ -1669,7 +3803,11 @@ class BotService:
                 self.store.save(data)
                 self._send(chat_id, f"⚠️ {exc}\nأرسل اسمًا آخر أو اضغط إلغاء.", self.keyboard(user_id, path, data, mode="cancel"))
                 return
-            self._set_pending(data, chat_id, {"action": "add_content_payload", "path": path, "name": name})
+            self._set_pending(data, chat_id, {
+                "action": "add_content_payload", "path": path, "name": name,
+                "from_edit": bool(pending.get("from_edit")),
+                "return_path": pending.get("return_path", path),
+            })
             self.store.save(data)
             self._send(chat_id, f"📥 الآن أرسل محتوى «{name}»: ملف أو صورة أو فيديو أو صوت أو رابط أو نص.", self.keyboard(user_id, path, data, mode="cancel"))
             return
@@ -1688,9 +3826,10 @@ class BotService:
                 self._send(chat_id, f"⚠️ {exc}", self.keyboard(user_id, path, data, mode="cancel"))
                 return
             self._clear_pending(data, chat_id)
-            self.store.set_path(data, chat_id, path)
+            return_path = self.store.valid_path(data, pending.get("return_path", path))
+            self.store.set_path(data, chat_id, return_path)
             self.store.save(data)
-            self._send_home(chat_id, user_id, data, path, f"✅ تمت إضافة المحتوى «{name}».")
+            self._send_home(chat_id, user_id, data, return_path, f"✅ تمت إضافة المحتوى «{name}».")
             return
 
         if action == "bulk_add":
@@ -1769,7 +3908,7 @@ class BotService:
             )
             return
 
-        if action in {"delete_select", "rename_select", "move_select"}:
+        if action in {"delete_select", "rename_select", "move_select", "copy_select"}:
             node = self.store.get_node(data, path) or {"sub": {}, "items": []}
             if text not in self.store.entry_names(node):
                 self.store.save(data)
@@ -1791,9 +3930,12 @@ class BotService:
                 self._send(chat_id, f"✏️ أرسل الاسم الجديد لـ «{text}»:", self.keyboard(user_id, path, data, mode="cancel"))
                 return
             destinations = [self._path_label(p) for p in self.store.all_folder_paths(data)]
-            self._set_pending(data, chat_id, {"action": "move_dest", "path": path, "name": text})
+            dest_action = "copy_dest" if action == "copy_select" else "move_dest"
+            self._set_pending(data, chat_id, {"action": dest_action, "path": path, "name": text})
             self.store.save(data)
-            self._send(chat_id, f"📦 اختر وجهة نقل «{text}»:", self.keyboard(user_id, path, data, mode="dest", entries=destinations))
+            verb = "نسخ" if action == "copy_select" else "نقل"
+            icon = "📄" if action == "copy_select" else "📦"
+            self._send(chat_id, f"{icon} اختر وجهة {verb} «{text}»:", self.keyboard(user_id, path, data, mode="dest", entries=destinations))
             return
 
         if action == "rename_name":
@@ -1810,32 +3952,80 @@ class BotService:
             self._send_home(chat_id, user_id, data, path, f"✅ تمت إعادة التسمية إلى «{new_name}».")
             return
 
-        if action == "move_dest":
+        if action in {"move_dest", "copy_dest"}:
             dest_path = self._parse_path_label(data, text)
             if dest_path is None:
                 destinations = [self._path_label(p) for p in self.store.all_folder_paths(data)]
                 self.store.save(data)
                 self._send(chat_id, "اختر وجهة من الأزرار.", self.keyboard(user_id, path, data, mode="dest", entries=destinations))
                 return
+            entry_name = str(pending.get("name") or "")
             try:
-                self.store.move_entry(data, path, str(pending.get("name") or ""), dest_path)
+                if action == "copy_dest":
+                    copied_name = self.store.copy_entry(data, path, entry_name, dest_path)
+                else:
+                    self.store.move_entry(data, path, entry_name, dest_path)
+                    copied_name = entry_name
             except ValueError as exc:
                 self.store.save(data)
                 self._send(chat_id, f"⚠️ {exc}", self.keyboard(user_id, path, data, mode="cancel"))
                 return
             self._clear_pending(data, chat_id)
+            if pending.get("from_edit"):
+                # Stay where Fariss is editing; the panel re-renders here.
+                self.store.set_path(data, chat_id, path)
+                self.store.save(data)
+                verb = "نسخ" if action == "copy_dest" else "نقل"
+                note = f"✅ تم {verb} «{entry_name}»"
+                if copied_name != entry_name:
+                    note += f" باسم «{copied_name}»"
+                note += f" إلى {self._path_label(dest_path)}."
+                self._send_home(chat_id, user_id, data, path, note)
+                return
             self.store.set_path(data, chat_id, dest_path)
             self.store.save(data)
-            self._send_home(chat_id, user_id, data, dest_path, f"✅ تم نقل «{pending.get('name')}» إلى هنا.")
+            verb = "نسخ" if action == "copy_dest" else "نقل"
+            self._send_home(chat_id, user_id, data, dest_path, f"✅ تم {verb} «{copied_name}» إلى هنا.")
+            return
+
+        if action == "edit_position":
+            entry_name = str(pending.get("name") or "")
+            try:
+                position = int(text.strip())
+                if position < 1:
+                    raise ValueError
+            except Exception:
+                self.store.save(data)
+                self._send(chat_id, "⚠️ أرسل رقم موضع صحيحًا أو اضغط إلغاء.", self.keyboard(user_id, path, data, mode="cancel"))
+                return
+            spot = self.store.move_entry_to_position(data, path, entry_name, position)
+            self._clear_pending(data, chat_id)
+            self.store.set_path(data, chat_id, path)
+            self.store.save(data)
+            if spot is None:
+                self._send_home(chat_id, user_id, data, path, "⚠️ لم يعد العنصر موجودًا.")
+            else:
+                self._send_home(chat_id, user_id, data, path, f"✅ «{entry_name}» بقى موضعه {spot}.")
             return
 
         if action == "reorder_select":
             node = self.store.get_node(data, path) or {"items": []}
+            if text == BTN_SORT_ALPHA:
+                self.store.sort_items_alpha(data, path)
+                self._clear_pending(data, chat_id)
+                self.store.set_path(data, chat_id, path)
+                self.store.save(data)
+                names = [str(i["name"]) for i in (self.store.get_node(data, path) or {}).get("items", [])]
+                self._send_home(
+                    chat_id, user_id, data, path,
+                    "🔤 تم الترتيب الأبجدي:\n" + "\n".join(f"{i}. {n}" for i, n in enumerate(names, start=1)),
+                )
+                return
             item = self.store.find_item(node, text)
             if item is None:
                 items = [str(i["name"]) for i in node.get("items", [])]
                 self.store.save(data)
-                self._send(chat_id, "اختر محتوى من الأزرار.", self.keyboard(user_id, path, data, mode="select", entries=items))
+                self._send(chat_id, "اختر محتوى من الأزرار.", self.keyboard(user_id, path, data, mode="reorder_select", entries=items))
                 return
             self._set_pending(data, chat_id, {"action": "reorder_move", "path": path, "item_id": str(item.get("id"))})
             self.store.save(data)
@@ -1849,6 +4039,20 @@ class BotService:
                 self.store.save(data)
                 self._send_home(chat_id, user_id, data, path, "✅ تم حفظ الترتيب.")
                 return
+            if text == BTN_TO_POS:
+                node = self.store.get_node(data, path) or {"items": []}
+                total = len(node.get("items", []))
+                self._set_pending(
+                    data, chat_id,
+                    {"action": "reorder_position", "path": path, "item_id": str(pending.get("item_id") or "")},
+                )
+                self.store.save(data)
+                self._send(
+                    chat_id,
+                    f"🎯 أرسل رقم الموضع الجديد (من 1 إلى {total}):",
+                    self.keyboard(user_id, path, data, mode="cancel"),
+                )
+                return
             node = self.store.get_node(data, path) or {"items": []}
             items = node.get("items", [])
             index = next((i for i, it in enumerate(items) if str(it.get("id")) == str(pending.get("item_id"))), None)
@@ -1859,8 +4063,11 @@ class BotService:
                 return
             if text == BTN_UP and index > 0:
                 items[index - 1], items[index] = items[index], items[index - 1]
+                items[index - 1]["manual_order"] = True
             elif text == BTN_DOWN and index < len(items) - 1:
                 items[index + 1], items[index] = items[index], items[index + 1]
+                items[index + 1]["manual_order"] = True
+            self.store.renumber_items(node)
             self.store.save(data)
             self._send(chat_id, self._order_text(data, path, str(pending.get("item_id"))), self.keyboard(user_id, path, data, mode="reorder"))
             return
@@ -2128,6 +4335,25 @@ class BotService:
                 recipients.append(int(record.get("last_chat_id") or user_id))
             except Exception:
                 continue
+        if self.send_queue is not None:
+            # Broadcasts ride the queue at low priority so interactive
+            # replies to browsing students always go first.
+            futures = [
+                self.send_queue.submit(
+                    (lambda cid=chat_id: self._send_broadcast_item(cid, item)),
+                    priority=SendQueue.PRIORITY_BROADCAST,
+                )
+                for chat_id in recipients
+            ]
+            sent = 0
+            failed = 0
+            for future in futures:
+                try:
+                    future.result()
+                    sent += 1
+                except Exception:
+                    failed += 1
+            return sent, failed
         sent = 0
         failed = 0
         for chat_id in recipients:
@@ -2170,6 +4396,11 @@ class BotService:
             method(chat_id, item["file_id"], caption=caption[:1024])
 
     def run_due_broadcasts(self, now: Optional[datetime] = None) -> int:
+        with self._lock:
+            return self._run_due_broadcasts_locked(now)
+
+    def _run_due_broadcasts_locked(self, now: Optional[datetime] = None) -> int:
+        self.store.flush()
         data = self.store.load()
         now = now or datetime.now(timezone.utc)
         due: List[Dict[str, Any]] = []
@@ -2193,21 +4424,7 @@ class BotService:
 
     @staticmethod
     def _retry_after_seconds(exc: Exception) -> Optional[float]:
-        candidates = [
-            getattr(exc, "result_json", None),
-            getattr(getattr(exc, "result", None), "json", None),
-        ]
-        for candidate in candidates:
-            try:
-                payload = candidate() if callable(candidate) else candidate
-                if isinstance(payload, dict):
-                    params = payload.get("parameters") or {}
-                    if params.get("retry_after") is not None:
-                        return float(params["retry_after"])
-            except Exception:
-                continue
-        match = re.search(r"retry after (\d+)", str(exc), re.IGNORECASE)
-        return float(match.group(1)) if match else None
+        return retry_after_seconds(exc)
 
     # ---------- inline mode ----------
     def build_inline_results(self, data: Dict[str, Any], query: str, limit: int = 20) -> List[Dict[str, Any]]:
@@ -2224,6 +4441,7 @@ class BotService:
                     "url": item.get("url"),
                     "text": item.get("text"),
                     "caption": item.get("caption") or "",
+                    "comment": item.get("comment") or "",
                 }
             )
         return results
@@ -2240,7 +4458,11 @@ class BotService:
     def _to_inline_result(self, descriptor: Dict[str, Any]) -> Any:
         item_id = descriptor["id"]
         title = descriptor["title"]
-        caption = (f"📄 {title}" + (f"\n{descriptor['caption']}" if descriptor.get("caption") else ""))[:1024]
+        caption = (
+            f"📄 {title}"
+            + (f"\n{descriptor['caption']}" if descriptor.get("caption") else "")
+            + (f"\n💬 {descriptor['comment']}" if descriptor.get("comment") else "")
+        )[:1024]
         item_type = descriptor["type"]
         file_id = descriptor.get("file_id")
         if file_id and item_type == "document":
@@ -2276,8 +4498,9 @@ def create_bot(token: Optional[str] = TOKEN) -> Tuple[Any, BotService]:
         raise RuntimeError("pyTelegramBotAPI is not installed")
     if not token:
         raise RuntimeError("TOKEN environment variable is missing")
-    bot = telebot.TeleBot(token, threaded=False, parse_mode=None)
-    service = BotService(bot, _store)
+    bot = telebot.TeleBot(token, threaded=True, num_threads=BOT_THREADS, parse_mode=None)
+    _store.write_debounce = WRITE_DEBOUNCE_SECONDS
+    service = BotService(bot, _store, send_queue=SendQueue(rate_per_sec=SEND_RATE_PER_SEC))
 
     @bot.message_handler(content_types=ALL_CONTENT_TYPES)
     def _dispatch(message: Any) -> None:
@@ -2290,6 +4513,10 @@ def create_bot(token: Optional[str] = TOKEN) -> Tuple[Any, BotService]:
     @bot.inline_handler(func=lambda query: True)
     def _dispatch_inline(query: Any) -> None:
         service.handle_inline_query(query)
+
+    @bot.channel_post_handler(func=lambda message: True)
+    def _dispatch_channel_post(message: Any) -> None:
+        service.handle_channel_post(message)
 
     return bot, service
 
@@ -2385,7 +4612,19 @@ def main() -> None:
     bot.remove_webhook()
     start_scheduler(service)
     logger.info("Starting APEX Telegram bot in polling mode; data file: %s", DATA_FILE)
-    bot.infinity_polling(timeout=30, long_polling_timeout=30, skip_pending=False)
+    while True:
+        try:
+            bot.infinity_polling(
+                timeout=30,
+                long_polling_timeout=30,
+                skip_pending=True,
+                allowed_updates=["message", "callback_query", "inline_query", "channel_post"],
+            )
+        except Exception:
+            # Network/proxy drops must not kill the bot: back off and resume
+            # polling; skip_pending drops the stale backlog safely.
+            logger.exception("Polling interrupted; resuming in 5 seconds")
+            time.sleep(5)
 
 
 if BOT_MODE == "webhook":

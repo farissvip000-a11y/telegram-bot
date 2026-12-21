@@ -69,6 +69,9 @@ class FakeBot:
     def edit_message_text(self, text, chat_id=None, message_id=None, **kwargs):
         self.edits.append((text, chat_id, message_id, kwargs))
 
+    def edit_message_reply_markup(self, chat_id=None, message_id=None, reply_markup=None, **kwargs):
+        self.edits.append(("reply_markup", chat_id, message_id, {"reply_markup": reply_markup}))
+
     def answer_inline_query(self, query_id, results, **kwargs):
         self.inline_answers.append((query_id, results, kwargs))
 
@@ -196,9 +199,15 @@ class BotLogicTest(unittest.TestCase):
         data = store.normalize({"structure": {}, "settings": {}, "users": {}, "admins": []})
         self.assertIn("السنة الأولى", data["structure"])
         self.assertIn("السنة السادسة", data["structure"])
-        msk = data["structure"]["السنة الثانية"]["sub"]["السمستر الأول"]["sub"]
-        self.assertIn("الجهاز العضلي الهيكلي (Musculoskeletal)", msk)
-        self.assertIn("المحاضرات", msk["الجهاز العضلي الهيكلي (Musculoskeletal)"]["sub"])
+        # Global semester numbering (Fariss 2026-12-21): Year 2 holds
+        # semesters 3-4, and semester-3 subjects match the channel.
+        year2 = data["structure"]["السنة الثانية"]["sub"]
+        self.assertEqual(list(year2.keys()), ["السمستر الثالث", "السمستر الرابع"])
+        sem3 = year2["السمستر الثالث"]["sub"]
+        self.assertEqual(list(sem3.keys()),
+                         ["Embryology", "Anatomy", "Physiology", "Clinical", "Hematology"])
+        year1 = data["structure"]["السنة الأولى"]["sub"]["السمستر الأول"]["sub"]
+        self.assertIn("المحاضرات", year1["التشريح"]["sub"])
 
     def test_navigation_card_download_counter_history_back_home(self):
         self.service.handle_message(msg("الموسكلو", user_id=self.student))
@@ -207,14 +216,15 @@ class BotLogicTest(unittest.TestCase):
         self.assertTrue(any("الجهاز العضلي الهيكلي" in text for text in self.bot.texts()))
 
         self.service.handle_message(msg("المفاصل", user_id=self.student))
+        # Direct display (Fariss 2026-12-21): one press on the item
+        # button delivers the content itself — no card, no download press.
         self.service.handle_message(msg("شيت الركبة", user_id=self.student))
-        card = [entry for entry in self.bot.sent if entry[0] == "message"][-1]
-        buttons = inline_buttons(card[3]["reply_markup"])
-        self.assertTrue(any(getattr(b, "callback_data", "") == "dl:knee1" for b in buttons))
-        self.assertTrue(any(getattr(b, "switch_inline_query", None) for b in buttons))
-
-        self.service.handle_callback(callback("dl:knee1", user_id=self.student))
         self.assertIn("document", self.bot.kinds())
+        doc_entry = [entry for entry in self.bot.sent if entry[0] == "document"][-1]
+        buttons = inline_buttons(doc_entry[3]["reply_markup"])
+        self.assertFalse(any(getattr(b, "callback_data", "") == "dl:knee1" for b in buttons))
+        self.assertTrue(any(getattr(b, "callback_data", "") == "fav:knee1" for b in buttons))
+        self.assertTrue(any(getattr(b, "switch_inline_query", None) for b in buttons))
         doc = [entry for entry in self.bot.sent if entry[0] == "document"][0]
         self.assertEqual(doc[2][0], "FILE-KNEE")
         data = self.store.load()
@@ -281,8 +291,8 @@ class BotLogicTest(unittest.TestCase):
         self.assertEqual(item["file_id"], "FILE-ABX")
 
         self.service.handle_message(msg("الفارما", user_id=self.student))
+        # Direct display: the press itself delivers the document.
         self.service.handle_message(msg("شيت المضادات", user_id=self.student))
-        self.service.handle_callback(callback(f"dl:{item['id']}", user_id=self.student))
         docs = [e for e in self.bot.sent if e[0] == "document" and e[1] == self.student]
         self.assertEqual(docs[-1][2][0], "FILE-ABX")
 
